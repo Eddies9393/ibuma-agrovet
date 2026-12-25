@@ -60,7 +60,7 @@ import {
 // --- UTILITY FUNCTIONS ---
 const formatTZS = (amount, decimals = 2) => {
   if (isNaN(amount) || amount === null || amount === undefined) return decimals === 2 ? 'TZS 0.00' : 'TZS 0';
- return`TZS'+Number(amount).toLocaleString('en-US', {
+ return`TZS '+Number(amount).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
   })}; 
