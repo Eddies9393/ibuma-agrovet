@@ -140,7 +140,7 @@ export default function App() {
 
   // Load & sync live data from Supabase when configured
   useEffect(() => {
-    if (!supabase) return;
+    if (!(supabase || window.__SUPABASE_CLIENT__)) return;
     let cancelled = false;
 
     const mapProductFromDb = (row) => ({
