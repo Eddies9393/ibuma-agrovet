@@ -63,6 +63,13 @@ const getSupabaseClient = () => {
   return null;
 };
 
+const syncInsert = async (table, row, onError) => {
+  const db = getSupabaseClient();
+  if (!db) return;
+  const { error } = await db.from(table).insert([row]);
+  if (error && onError) onError(error.message);
+};
+
 const mapProductRow = (row) => ({
   id: row.id,
   sku: row.sku || '',
@@ -76,6 +83,20 @@ const mapProductRow = (row) => ({
   sellingPrice: Number(row.selling_price ?? 0),
   expiryDate: row.expiry_date || '',
   supplier: row.supplier || ''
+});
+
+const mapSaleRow = (row) => ({
+  id: row.id,
+  date: row.date || '',
+  timestamp: row.timestamp || '--:--',
+  created_at: row.created_at || '',
+  customer: row.customer || 'Walk-in Farmer',
+  paymentMethod: row.payment_method || row.paymentMethod || 'Cash',
+  items: Array.isArray(row.items) ? row.items : [],
+  subtotal: Number(row.subtotal ?? row.total ?? 0),
+  discount: Number(row.discount ?? 0),
+  total: Number(row.total ?? 0),
+  profit: Number(row.profit ?? 0)
 });
 
 // --- UTILITY FUNCTIONS ---
@@ -101,6 +122,9 @@ const getDaysUntilExpiry = (expiryDateStr) => {
 };
 
 const getTodayISO = () => new Date().toISOString().split('T')[0];
+
+const getNowTimeLabel = () =>
+  new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
 
 const getOffsetDateISO = (daysOffset) => {
   const d = new Date();
@@ -304,42 +328,6 @@ const INITIAL_SALES = [
     discount: 4000,
     total: 225000,
     profit: 44000
-  },
-  {
-    id: 'SAL-1003',
-    date: getOffsetDateISO(-1),
-    timestamp: '03:20 PM',
-    customer: 'Mama Salma',
-    paymentMethod: 'Cash',
-    items: [{ productId: 'PRD-107', name: 'Broiler Starter Crumbs', qty: 4, unitPrice: 82000, buyingPrice: 72000 }],
-    subtotal: 328000,
-    discount: 0,
-    total: 328000,
-    profit: 40000
-  },
-  {
-    id: 'SAL-1004',
-    date: getOffsetDateISO(-2),
-    timestamp: '10:05 AM',
-    customer: 'Walk-in Farmer',
-    paymentMethod: 'Cash',
-    items: [{ productId: 'PRD-103', name: 'UREA 46% Nitrogen Fertilizer', qty: 5, unitPrice: 80000, buyingPrice: 68000 }],
-    subtotal: 400000,
-    discount: 0,
-    total: 400000,
-    profit: 60000
-  },
-  {
-    id: 'SAL-1005',
-    date: getOffsetDateISO(-3),
-    timestamp: '02:15 PM',
-    customer: 'Mkulima Agro Group',
-    paymentMethod: 'Bank',
-    items: [{ productId: 'PRD-105', name: 'Oxytetracycline 20% LA Injection', qty: 4, unitPrice: 13000, buyingPrice: 9500 }],
-    subtotal: 52000,
-    discount: 0,
-    total: 52000,
-    profit: 14000
   }
 ];
 
@@ -405,9 +393,7 @@ const INITIAL_USERS = [
 ];
 
 const INITIAL_AUDIT_LOGS = [
-  { id: 'AUD-101', time: '2026-12-26 01:00 AM', user: 'admin@ibuma.co.tz', action: 'System initialized for IBUMA AGRICULTURAL SOLUTIONS' },
-  { id: 'AUD-102', time: '2026-12-25 06:45 PM', user: 'manager@ibuma.co.tz', action: 'Reviewed Daily Shop Report (24 Dec 2026)' },
-  { id: 'AUD-103', time: '2026-12-25 05:20 PM', user: 'cashier@ibuma.co.tz', action: 'Completed POS shift handover' }
+  { id: 'AUD-101', time: '2026-12-26 01:00 AM', user: 'admin@ibuma.co.tz', action: 'System initialized for IBUMA AGRICULTURAL SOLUTIONS' }
 ];
 
 const SAVED_LOGIN_KEY = 'ibuma_saved_login_v1';
@@ -523,7 +509,7 @@ export default function App() {
   const [selectedMonth, setSelectedMonth] = useState('2026-12');
   const [sendReportModalOpen, setSendReportModalOpen] = useState(false);
   const [reportChannel, setReportChannel] = useState('email');
-  const [reportRecipient, setReportRecipient] = useState('director@ibuma-agri.co.tz');
+  const [reportRecipient, setReportRecipient] = useState('iddiomary2020@gmail.com');
   const [dailyScheduleTime, setDailyScheduleTime] = useState('20:00');
 
   // Expenses & Purchases Form State
@@ -578,7 +564,7 @@ export default function App() {
     setTimeout(() => setToast(null), 3500);
   };
 
-  // Sync state to localStorage
+  // Sync state to localStorage cache
   useEffect(() => {
     localStorage.setItem('agrovet_products_v1', JSON.stringify(products));
     localStorage.setItem('agrovet_sales_v1', JSON.stringify(sales));
@@ -595,7 +581,7 @@ export default function App() {
     }
   }, [products, sales, purchaseOrders, expenses, purchasesLog, debtCollections, users, auditLogs, currentUser]);
 
-  // Listen for Supabase PASSWORD_RECOVERY, shared products fetch, and Realtime sync
+  // Listen for Supabase Auth, fetch all tables, and subscribe to Realtime product updates
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('mode=reset')) {
       setAuthMode('reset');
@@ -615,7 +601,7 @@ export default function App() {
         setShowPassword(false);
       } else if (session?.user) {
         const u = session.user;
-        setCurrentUser((prev) => prev || {
+        setCurrentUser({
           id: u.id,
           name: u.user_metadata?.name || u.email?.split('@')[0] || 'Staff',
           email: u.email,
@@ -628,9 +614,29 @@ export default function App() {
 
     (async () => {
       try {
-        const { data, error } = await db.from('products').select('*').order('created_at', { ascending: false });
-        if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
-          setProducts(data.map(mapProductRow));
+        const [prodRes, salesRes, expRes, purRes, debtRes] = await Promise.all([
+          db.from('products').select('*').order('created_at', { ascending: false }),
+          db.from('sales').select('*').order('created_at', { ascending: false }).limit(200),
+          db.from('expenses').select('*').order('created_at', { ascending: false }).limit(200),
+          db.from('purchases_log').select('*').order('created_at', { ascending: false }).limit(200),
+          db.from('debt_collections').select('*').order('created_at', { ascending: false }).limit(200)
+        ]);
+        if (!cancelled) {
+          if (!prodRes.error && Array.isArray(prodRes.data) && prodRes.data.length > 0) {
+            setProducts(prodRes.data.map(mapProductRow));
+          }
+          if (!salesRes.error && Array.isArray(salesRes.data) && salesRes.data.length > 0) {
+            setSales(salesRes.data.map(mapSaleRow));
+          }
+          if (!expRes.error && Array.isArray(expRes.data) && expRes.data.length > 0) {
+            setExpenses(expRes.data);
+          }
+          if (!purRes.error && Array.isArray(purRes.data) && purRes.data.length > 0) {
+            setPurchasesLog(purRes.data);
+          }
+          if (!debtRes.error && Array.isArray(debtRes.data) && debtRes.data.length > 0) {
+            setDebtCollections(debtRes.data);
+          }
         }
       } catch {
         // Keep local cache if offline
@@ -1101,9 +1107,15 @@ export default function App() {
   };
 
   const handleDeleteProduct = async (id, name) => {
-    setProducts((prev) => prev.filter((p) => p.id !== id));
     const db = getSupabaseClient();
-    if (db) await db.from('products').delete().eq('id', id);
+    if (db) {
+      const { error } = await db.from('products').delete().eq('id', id);
+      if (error) {
+        showToast(`Delete blocked: ${error.message}`, 'error');
+        return;
+      }
+    }
+    setProducts((prev) => prev.filter((p) => p.id !== id));
     showToast(`Deleted "${name}" from inventory`, 'info');
   };
 
@@ -1170,11 +1182,12 @@ export default function App() {
     if (cart.length === 0) return;
     const discountVal = Number(posDiscount) || 0;
     const grossProfit = cart.reduce((sum, c) => sum + c.qty * (c.unitPrice - c.buyingPrice), 0);
-    const now = new Date();
+    const nowIso = new Date().toISOString();
     const saleRecord = {
       id: `SAL-${Math.floor(1000 + Math.random() * 9000)}`,
       date: getTodayISO(),
-      timestamp: now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      timestamp: getNowTimeLabel(),
+      created_at: nowIso,
       customer: customerName.trim() || 'Walk-in Farmer',
       paymentMethod,
       items: cart.map((c) => ({
@@ -1215,6 +1228,25 @@ export default function App() {
     }
 
     setSales((prev) => [saleRecord, ...prev]);
+
+    await syncInsert(
+      'sales',
+      {
+        id: saleRecord.id,
+        date: saleRecord.date,
+        timestamp: saleRecord.timestamp,
+        created_at: saleRecord.created_at,
+        customer: saleRecord.customer,
+        payment_method: saleRecord.paymentMethod,
+        items: saleRecord.items,
+        subtotal: saleRecord.subtotal,
+        discount: saleRecord.discount,
+        total: saleRecord.total,
+        profit: saleRecord.profit
+      },
+      (msg) => showToast(`Sales sync error: ${msg}`, 'error')
+    );
+
     setReceiptModalSale(saleRecord);
     setCart([]);
     setPosDiscount(0);
@@ -2111,9 +2143,11 @@ export default function App() {
                                 <button type="button" onClick={() => openEditProductModal(p)} className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700">
                                   <Edit3 className="w-3.5 h-3.5" />
                                 </button>
-                                <button type="button" onClick={() => handleDeleteProduct(p.id, p.name)} className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600">
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
+                                {currentUser?.role === 'Admin' && (
+                                  <button type="button" onClick={() => handleDeleteProduct(p.id, p.name)} className="p-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-600">
+                                    <Trash2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
                               </div>
                             </td>
                           </tr>
@@ -2247,7 +2281,7 @@ export default function App() {
                       {sales.map((s) => (
                         <tr key={s.id}>
                           <td className="px-4 py-3 font-mono text-xs font-semibold">{s.id}</td>
-                          <td className="px-4 py-3 text-xs text-slate-600">{s.date} • {s.timestamp}</td>
+                          <td className="px-4 py-3 text-xs text-slate-600">{s.date} • {s.timestamp || '--:--'}</td>
                           <td className="px-4 py-3 text-xs font-medium">{s.customer}</td>
                           <td className="px-4 py-3 text-xs text-slate-600">{s.paymentMethod}</td>
                           <td className="px-4 py-3 text-right font-bold text-emerald-700">{formatTZS(s.total)}</td>
@@ -2347,11 +2381,32 @@ export default function App() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2"><Wallet className="w-4 h-4 text-rose-600" /> Log Daily Expense</h3>
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!expenseForm.amount) return;
-                    setExpenses((prev) => [{ ...expenseForm, id: `EXP-${Date.now()}`, amount: Number(expenseForm.amount) }, ...prev]);
+                    const newExpense = {
+                      ...expenseForm,
+                      id: `EXP-${Date.now()}`,
+                      amount: Number(expenseForm.amount),
+                      date: expenseForm.date || getTodayISO(),
+                      timestamp: getNowTimeLabel(),
+                      created_at: new Date().toISOString()
+                    };
+                    setExpenses((prev) => [newExpense, ...prev]);
                     setExpenseForm({ description: '', category: 'Transport & Fuel', amount: '', date: getTodayISO() });
+                    await syncInsert(
+                      'expenses',
+                      {
+                        id: newExpense.id,
+                        description: newExpense.description,
+                        category: newExpense.category,
+                        amount: newExpense.amount,
+                        date: newExpense.date,
+                        timestamp: newExpense.timestamp,
+                        created_at: newExpense.created_at
+                      },
+                      (msg) => showToast(`Expense sync error: ${msg}`, 'error')
+                    );
                     showToast('Expense recorded!');
                   }}
                   className="space-y-3 text-xs"
@@ -2360,9 +2415,15 @@ export default function App() {
                   <input required type="number" placeholder="Amount (TZS)" value={expenseForm.amount} onChange={(e) => setExpenseForm({ ...expenseForm, amount: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
                   <button type="submit" className="w-full py-2.5 rounded-xl bg-rose-600 text-white font-bold">Record Expense</button>
                 </form>
-                <div className="space-y-1.5 text-xs max-h-48 overflow-y-auto">
+                <div className="space-y-1.5 text-xs max-h-56 overflow-y-auto">
                   {expenses.map((ex) => (
-                    <div key={ex.id} className="flex justify-between py-1"><span className="truncate pr-2">{ex.description}</span><span className="font-bold text-rose-600">{formatNum(ex.amount)}</span></div>
+                    <div key={ex.id} className="flex justify-between py-1.5 border-b border-slate-100">
+                      <div className="min-w-0 pr-2">
+                        <p className="truncate font-medium text-slate-800">{ex.description}</p>
+                        <p className="text-[10px] text-slate-400">{ex.date} • {ex.timestamp || '--:--'}</p>
+                      </div>
+                      <span className="font-bold text-rose-600 shrink-0">{formatNum(ex.amount)}</span>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -2370,11 +2431,33 @@ export default function App() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2"><Truck className="w-4 h-4 text-emerald-600" /> Log Stock Purchase</h3>
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!purchaseForm.amount) return;
-                    setPurchasesLog((prev) => [{ ...purchaseForm, id: `PUR-${Date.now()}`, amount: Number(purchaseForm.amount) }, ...prev]);
+                    const newPurchase = {
+                      ...purchaseForm,
+                      id: `PUR-${Date.now()}`,
+                      amount: Number(purchaseForm.amount),
+                      date: purchaseForm.date || getTodayISO(),
+                      timestamp: getNowTimeLabel(),
+                      created_at: new Date().toISOString()
+                    };
+                    setPurchasesLog((prev) => [newPurchase, ...prev]);
                     setPurchaseForm({ description: '', supplier: 'Yara Tanzania Ltd', type: 'Cash', amount: '', date: getTodayISO() });
+                    await syncInsert(
+                      'purchases_log',
+                      {
+                        id: newPurchase.id,
+                        description: newPurchase.description,
+                        supplier: newPurchase.supplier,
+                        type: newPurchase.type,
+                        amount: newPurchase.amount,
+                        date: newPurchase.date,
+                        timestamp: newPurchase.timestamp,
+                        created_at: newPurchase.created_at
+                      },
+                      (msg) => showToast(`Purchase sync error: ${msg}`, 'error')
+                    );
                     showToast('Purchase logged!');
                   }}
                   className="space-y-3 text-xs"
@@ -2389,9 +2472,15 @@ export default function App() {
                   </div>
                   <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 text-white font-bold">Record Purchase</button>
                 </form>
-                <div className="space-y-1.5 text-xs max-h-48 overflow-y-auto">
+                <div className="space-y-1.5 text-xs max-h-56 overflow-y-auto">
                   {purchasesLog.map((pu) => (
-                    <div key={pu.id} className="flex justify-between py-1"><span className="truncate pr-2">{pu.description} ({pu.type})</span><span className="font-bold">{formatNum(pu.amount)}</span></div>
+                    <div key={pu.id} className="flex justify-between py-1.5 border-b border-slate-100">
+                      <div className="min-w-0 pr-2">
+                        <p className="truncate font-medium text-slate-800">{pu.description} ({pu.type})</p>
+                        <p className="text-[10px] text-slate-400">{pu.date} • {pu.timestamp || '--:--'}</p>
+                      </div>
+                      <span className="font-bold shrink-0">{formatNum(pu.amount)}</span>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -2399,11 +2488,31 @@ export default function App() {
               <div className="bg-white rounded-2xl border border-slate-200 p-5 shadow-sm space-y-4">
                 <h3 className="font-bold text-slate-900 text-sm flex items-center gap-2"><Banknote className="w-4 h-4 text-blue-600" /> Log Debt Collection</h3>
                 <form
-                  onSubmit={(e) => {
+                  onSubmit={async (e) => {
                     e.preventDefault();
                     if (!debtForm.amount) return;
-                    setDebtCollections((prev) => [{ ...debtForm, id: `DBT-${Date.now()}`, amount: Number(debtForm.amount) }, ...prev]);
+                    const newDebt = {
+                      ...debtForm,
+                      id: `DBT-${Date.now()}`,
+                      amount: Number(debtForm.amount),
+                      date: debtForm.date || getTodayISO(),
+                      timestamp: getNowTimeLabel(),
+                      created_at: new Date().toISOString()
+                    };
+                    setDebtCollections((prev) => [newDebt, ...prev]);
                     setDebtForm({ customer: '', amount: '', date: getTodayISO() });
+                    await syncInsert(
+                      'debt_collections',
+                      {
+                        id: newDebt.id,
+                        customer: newDebt.customer,
+                        amount: newDebt.amount,
+                        date: newDebt.date,
+                        timestamp: newDebt.timestamp,
+                        created_at: newDebt.created_at
+                      },
+                      (msg) => showToast(`Debt sync error: ${msg}`, 'error')
+                    );
                     showToast('Debt collection recorded!');
                   }}
                   className="space-y-3 text-xs"
@@ -2412,9 +2521,15 @@ export default function App() {
                   <input required type="number" placeholder="Amount Collected (TZS)" value={debtForm.amount} onChange={(e) => setDebtForm({ ...debtForm, amount: e.target.value })} className="w-full px-3 py-2 rounded-xl border border-slate-200" />
                   <button type="submit" className="w-full py-2.5 rounded-xl bg-blue-600 text-white font-bold">Record Collection</button>
                 </form>
-                <div className="space-y-1.5 text-xs max-h-48 overflow-y-auto">
+                <div className="space-y-1.5 text-xs max-h-56 overflow-y-auto">
                   {debtCollections.map((d) => (
-                    <div key={d.id} className="flex justify-between py-1"><span className="truncate pr-2">{d.customer}</span><span className="font-bold text-blue-700">{formatNum(d.amount)}</span></div>
+                    <div key={d.id} className="flex justify-between py-1.5 border-b border-slate-100">
+                      <div className="min-w-0 pr-2">
+                        <p className="truncate font-medium text-slate-800">{d.customer}</p>
+                        <p className="text-[10px] text-slate-400">{d.date} • {d.timestamp || '--:--'}</p>
+                      </div>
+                      <span className="font-bold text-blue-700 shrink-0">{formatNum(d.amount)}</span>
+                    </div>
                   ))}
                 </div>
               </div>
@@ -2618,7 +2733,7 @@ export default function App() {
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 shadow-xl">
             <div className="text-center border-b border-dashed border-slate-300 pb-3">
               <h3 className="font-bold text-slate-900">IBUMA AGRICULTURAL SOLUTIONS</h3>
-              <p className="text-xs font-mono mt-1">{receiptModalSale.id} • {receiptModalSale.date}</p>
+              <p className="text-xs font-mono mt-1">{receiptModalSale.id} • {receiptModalSale.date} • {receiptModalSale.timestamp || '--:--'}</p>
             </div>
             <div className="py-3 text-xs space-y-1.5 border-b border-dashed border-slate-300">
               {receiptModalSale.items.map((it, idx) => (
@@ -2643,7 +2758,7 @@ export default function App() {
               <button type="button" onClick={() => setSendReportModalOpen(false)}><X className="w-5 h-5" /></button>
             </div>
             <div className="grid grid-cols-2 gap-2">
-              <button type="button" onClick={() => { setReportChannel('email'); setReportRecipient('director@ibuma-agri.co.tz'); }} className={`py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${reportChannel === 'email' ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'border-slate-200'}`}><Mail className="w-4 h-4" /> Email</button>
+              <button type="button" onClick={() => { setReportChannel('email'); setReportRecipient('iddiomary2020@gmail.com'); }} className={`py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${reportChannel === 'email' ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'border-slate-200'}`}><Mail className="w-4 h-4" /> Email</button>
               <button type="button" onClick={() => { setReportChannel('whatsapp'); setReportRecipient('+255 754 000 000'); }} className={`py-2.5 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 ${reportChannel === 'whatsapp' ? 'bg-emerald-50 border-emerald-500 text-emerald-800' : 'border-slate-200'}`}><MessageSquare className="w-4 h-4" /> WhatsApp</button>
             </div>
             <input value={reportRecipient} onChange={(e) => setReportRecipient(e.target.value)} className="w-full px-3 py-2 rounded-xl border border-slate-200 text-sm" />
