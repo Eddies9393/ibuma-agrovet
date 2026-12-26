@@ -1105,7 +1105,8 @@ export default function App() {
           <h2 className="font-bold text-base tracking-wide text-emerald-100">IBUMA AGROVET</h2>
           <p className="text-xs text-emerald-400 mt-0.5">{currentUser.name} • {currentUser.role}</p>
           <p className="text-[11px] text-emerald-300/80 mt-1">
-            {supabase ? 'Cloud Sync: Connected' : 'Cloud Sync: Local Mode'}
+            {(supabase || window.__SUPABASE_CLIENT__) ? 'Cloud Sync: Connected' : 'Cloud Sync: Local Mode'}
+
           </p>
         </div>
 
