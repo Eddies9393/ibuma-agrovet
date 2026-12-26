@@ -672,7 +672,8 @@ export default function App() {
 
     setUsers((prev) => [...prev, newUser]);
     setCurrentUser(newUser);
-    addAuditLog(`Self-registered new account: ${newUser.email} (Cashier)`, newUser.email);
+        addAuditLog('Self-registered new account: ' + newUser.email + ' (Cashier)', newUser.email);
+
     setSignupForm({ name: '', email: '', password: '', confirmPassword: '' });
     setActiveTab('dashboard');
   };
