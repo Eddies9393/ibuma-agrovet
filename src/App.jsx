@@ -626,7 +626,8 @@ export default function App() {
     const updatedUser = { ...found, lastLogin: nowStr };
     setUsers((prev) => prev.map((u) => (u.id === found.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
-    addAuditLog(`Logged into portal (${found.role})`, found.email);
+        addAuditLog('Logged into portal (' + found.role + ')', found.email);
+
     setLoginEmail('');
     setLoginPassword('');
     setActiveTab('dashboard');
