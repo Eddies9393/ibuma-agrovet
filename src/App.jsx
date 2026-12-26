@@ -517,9 +517,12 @@ export default function App() {
         <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border border-emerald-100">
           <div className="bg-emerald-800 px-6 py-8 text-center text-white">
             <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-emerald-700/80 flex items-center justify-center border border-emerald-500/40 shadow-inner">
-              <Lock className="w-7 h-7 text-emerald-100" />
-            </div>
-            <h1 className="text-xl font-bold tracking-wide">IBUMA AGRICULTURAL SOLUTIONS</h1>
+         <img
+  src="/1001173143.png"
+  alt="IBUMA Logo"
+  className="w-20 h-20 mx-auto mb-3 rounded-2xl object-cover bg-white p-1 shadow-md"
+/>
+     
             <p className="text-emerald-200 text-xs mt-1">Agrovet POS & Inventory Management Portal</p>
           </div>
 
