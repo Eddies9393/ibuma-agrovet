@@ -660,7 +660,8 @@ export default function App() {
 
     const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
     const newUser = {
-      id: `USR-${Math.floor(10 + Math.random() * 89)}`,
+          id: 'USR-' + Math.floor(10 + Math.random() * 89),
+
       name: cleanName,
       email: cleanEmail,
       password: signupForm.password,
