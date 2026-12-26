@@ -307,46 +307,118 @@ export default function App() {
     showToast('Verification code generated: ' + demoCode, 'info');
   };
 
-  const handleLogin = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    const found = users.find(
-      (u) => u.email.toLowerCase() === loginEmail.trim().toLowerCase() && u.password === loginPassword
-    );
-    if (!found) {
-      setAuthError('Invalid email or password. Please try again.');
-      return;
+ ror('');
+ const handleLogin = async (e) => {
+  e.preventDefault();
+  setAuthError('');
+  const db = supabase || window.__SUPABASE_CLIENT__;
+  if (!db) {
+    setAuthError('Cloud connection is not ready. Please refresh.');
+    return;
+  }
+
+  const email = loginEmail.trim().toLowerCase();
+  const { data, error } = await db.auth.signInWithPassword({
+    email,
+    password: loginPassword,
+  });
+
+  if (error) {
+    setAuthError(error.message || 'Invalid email or password.');
+    return;
+  }
+
+  if (rememberMe) {
+    localStorage.setItem('ibuma_saved_email', email);
+  } else {
+    localStorage.removeItem('ibuma_saved_email');
+  }
+
+  const matched = users.find((u) => u.email.toLowerCase() === email);
+  setCurrentUser(
+    matched || {
+      id: data.user.id,
+      email: data.user.email,
+      name: data.user.user_metadata?.name || email.split('@')[0],
+      role: data.user.user_metadata?.role || 'Cashier',
+      status: 'Active',
     }
-    if (found.status !== 'Active') {
-      setAuthError('This account is suspended. Contact an Administrator.');
-      return;
-    }
-    await sendOtpCode(found.email, 'login', found);
-  };
+  );
+  showToast('Welcome back!');
+};
+
 
   const handleSignup = async (e) => {
-    e.preventDefault();
-    setAuthError('');
-    const emailClean = signupForm.email.trim().toLowerCase();
-    if (!signupForm.name.trim() || !emailClean || signupForm.password.length < 4) {
-      setAuthError('Please fill all fields (password min 4 characters).');
-      return;
-    }
-    if (users.some((u) => u.email.toLowerCase() === emailClean)) {
-      setAuthError('An account with that email already exists.');
-      return;
-    }
-    const newUser = {
-      id: 'USR-' + Math.floor(10 + Math.random() * 89),
-      name: signupForm.name.trim(),
-      email: emailClean,
-      password: signupForm.password,
-      role: 'Cashier',
-      status: 'Active',
-      lastLogin: 'Never'
-    };
-    await sendOtpCode(emailClean, 'signup', newUser);
+  e.preventDefault();
+  setAuthError('');
+  const db = supabase || window.__SUPABASE_CLIENT__;
+  if (!db) {
+    setAuthError('Cloud connection is not ready. Please refresh.');
+    return;
+ const handleForgotPassword = async () => {
+  setAuthError('');
+  const db = supabase || window.__SUPABASE_CLIENT__;
+  if (!db) {
+    setAuthError('Cloud connection is not ready. Please refresh.');
+    return;
+  }
+
+  const email = loginEmail.trim().toLowerCase();
+  if (!email) {
+    setAuthError('Please enter your email address first, then click Forgot password.');
+    return;
+  }
+
+  const { error } = await db.auth.resetPasswordForEmail(email, {
+    redirectTo: `${window.location.origin}/?mode=reset`,
+  });
+
+  if (error) {
+    setAuthError(error.message || 'Could not send reset link.');
+    return;
+  }
+
+  showToast('Password reset link sent! Check your email inbox.');
+};
+ }
+
+  const nameClean = signupForm.name.trim();
+  const emailClean = signupForm.email.trim().toLowerCase();
+  if (!nameClean || !emailClean || signupForm.password.length < 6) {
+    setAuthError('Please fill all fields (password min 6 characters).');
+    return;
+  }
+
+  const { data, error } = await db.auth.signUp({
+    email: emailClean,
+    password: signupForm.password,
+    options: {
+      data: { name: nameClean, role: 'Cashier' },
+      emailRedirectTo: window.location.origin,
+    },
+  });
+
+  if (error) {
+    setAuthError(error.message || 'Could not create account.');
+    return;
+  }
+
+  // Also add to local users list without storing raw password
+  const newUser = {
+    id: data.user?.id || 'USR-' + Math.floor(10 + Math.random() * 89),
+    name: nameClean,
+    email: emailClean,
+    role: 'Cashier',
+    status: 'Active',
   };
+  setUsers((prev) =>
+    prev.some((u) => u.email.toLowerCase() === emailClean) ? prev : [...prev, newUser]
+  );
+
+  showToast('Account created! Check your email to confirm your address.');
+  setAuthMode('login');
+};
+
 
   const handleVerifyOtp = async (e) => {
     e.preventDefault();
@@ -1001,6 +1073,8 @@ export default function App() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
                   <input
                     type="email"
+                    autoComplete="username"
+
                     required
                     value={loginEmail}
                     onChange={(e) => setLoginEmail(e.target.value)}
@@ -1012,6 +1086,8 @@ export default function App() {
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Password</label>
                   <input
                     type="password"
+                    autoComplete="current-password"
+
                     required
                     value={loginPassword}
                     onChange={(e) => setLoginPassword(e.target.value)}
@@ -1019,6 +1095,25 @@ export default function App() {
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
                   />
                 </div>
+                <div className="flex items-center justify-between text-xs pt-1">
+  <label className="flex items-center gap-2 text-slate-600 cursor-pointer">
+    <input
+      type="checkbox"
+      checked={rememberMe}
+      onChange={(e) => setRememberMe(e.target.checked)}
+      className="rounded border-slate-300"
+    />
+    Save login details
+  </label>
+  <button
+    type="button"
+    onClick={handleForgotPassword}
+    className="font-semibold text-emerald-700 hover:underline"
+  >
+    Forgot password?
+  </button>
+</div>
+
                 <button
                   type="submit"
                   className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm shadow-md transition"
