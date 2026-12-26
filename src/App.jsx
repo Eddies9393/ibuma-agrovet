@@ -307,7 +307,7 @@ export default function App() {
     showToast('Verification code generated: ' + demoCode, 'info');
   };
 
- ror('');
+ 
  const handleLogin = async (e) => {
   e.preventDefault();
   setAuthError('');
