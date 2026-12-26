@@ -13,12 +13,9 @@ import {
   Download,
   TrendingUp,
   DollarSign,
-  Users,
   Wallet,
-  Calendar,
   CheckCircle2,
   XCircle,
-  Lock,
   UserPlus,
   Activity,
   Printer,
@@ -34,20 +31,19 @@ import {
   Tooltip
 } from 'recharts';
 
+// Safe optional Supabase client hook (avoids es2015 import.meta warnings and missing package errors in previews).
+// When deploying to Vite/Vercel, you can attach your initialized client to window.__SUPABASE_CLIENT__ in src/main.jsx.
+const supabase =
+  typeof window !== 'undefined' && window.__SUPABASE_CLIENT__
+    ? window.__SUPABASE_CLIENT__
+    : null;
+
 // --- UTILITY FUNCTIONS (Zero backticks for 100% build compatibility) ---
 const formatTZS = (amount, decimals = 0) => {
   if (isNaN(amount) || amount === null || amount === undefined) return 'TZS 0';
   return 'TZS ' + Number(amount).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
-  });
-};
-
-const formatNum = (amount) => {
-  if (isNaN(amount) || amount === null || amount === undefined) return '0.00';
-  return Number(amount).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
   });
 };
 
@@ -104,7 +100,6 @@ const CATEGORIES = ['All', 'Seeds', 'Fertilizers', 'Pesticides', 'Veterinary', '
 
 // --- MAIN APPLICATION ---
 export default function App() {
-  // Persistent state helper
   const loadState = (key, fallback) => {
     try {
       const saved = localStorage.getItem(key);
@@ -133,12 +128,95 @@ export default function App() {
   useEffect(() => { localStorage.setItem('ibuma_debts', JSON.stringify(debtCollections)); }, [debtCollections]);
   useEffect(() => { localStorage.setItem('ibuma_audit', JSON.stringify(auditLogs)); }, [auditLogs]);
 
+  // Load & sync live data from Supabase when configured
+  useEffect(() => {
+    if (!supabase) return;
+    let cancelled = false;
+
+    const mapProductFromDb = (row) => ({
+      id: row.id,
+      sku: row.sku || '',
+      name: row.name,
+      category: row.category || 'Seeds',
+      packUnit: row.pack_unit || row.packUnit || 'Pack',
+      sellingUnit: row.selling_unit || row.sellingUnit || 'Pack',
+      stock: Number(row.stock || 0),
+      minReorder: Number(row.min_reorder ?? row.minReorder ?? 10),
+      buyingPrice: Number(row.buying_price ?? row.buyingPrice ?? 0),
+      sellingPrice: Number(row.selling_price ?? row.sellingPrice ?? 0),
+      expiryDate: row.expiry_date || row.expiryDate || '',
+      supplier: row.supplier || ''
+    });
+
+    const mapSaleFromDb = (row) => ({
+      id: row.id,
+      date: row.date,
+      timestamp: row.timestamp || '',
+      customer: row.customer || 'Walk-in Farmer',
+      paymentMethod: row.payment_method || row.paymentMethod || 'Cash',
+      items: row.items || [],
+      subtotal: Number(row.subtotal || 0),
+      discount: Number(row.discount || 0),
+      total: Number(row.total || 0),
+      profit: Number(row.profit || 0)
+    });
+
+    const syncCloudData = async () => {
+      try {
+        const [prodRes, salesRes, expRes, purRes, debtRes, usersRes] = await Promise.all([
+          supabase.from('products').select('*'),
+          supabase.from('sales').select('*').order('created_at', { ascending: false }),
+          supabase.from('expenses').select('*').order('created_at', { ascending: false }),
+          supabase.from('purchases_log').select('*').order('created_at', { ascending: false }),
+          supabase.from('debt_collections').select('*').order('created_at', { ascending: false }),
+          supabase.from('app_users').select('*')
+        ]);
+
+        if (cancelled) return;
+        if (prodRes.data && prodRes.data.length > 0) {
+          setProducts(prodRes.data.map(mapProductFromDb));
+        }
+        if (salesRes.data) setSales(salesRes.data.map(mapSaleFromDb));
+        if (expRes.data) setExpenses(expRes.data);
+        if (purRes.data) setPurchases(purRes.data);
+        if (debtRes.data) setDebtCollections(debtRes.data);
+        if (usersRes.data && usersRes.data.length > 0) {
+          setUsers((prev) => {
+            const byEmail = new Map(prev.map((u) => [u.email.toLowerCase(), u]));
+            usersRes.data.forEach((u) => {
+              const key = String(u.email || '').toLowerCase();
+              const existing = byEmail.get(key);
+              byEmail.set(key, {
+                id: u.id,
+                name: u.name,
+                email: u.email,
+                password: existing ? existing.password : 'admin123',
+                role: u.role || 'Cashier',
+                status: u.status || 'Active',
+                lastLogin: u.last_login || u.lastLogin || 'Never'
+              });
+            });
+            return Array.from(byEmail.values());
+          });
+        }
+      } catch (err) {
+        console.error('Supabase sync error:', err);
+      }
+    };
+
+    syncCloudData();
+    return () => { cancelled = true; };
+  }, []);
+
   // UI & Navigation state
   const [authMode, setAuthMode] = useState('login');
   const [loginEmail, setLoginEmail] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [authError, setAuthError] = useState('');
   const [signupForm, setSignupForm] = useState({ name: '', email: '', password: '' });
+  const [otpStep, setOtpStep] = useState(null); // null | { mode: 'login' | 'signup', email, user, code }
+  const [otpInput, setOtpInput] = useState('');
+  const [otpStatus, setOtpStatus] = useState('');
 
   const [activeTab, setActiveTab] = useState('dashboard');
   const [toast, setToast] = useState(null);
@@ -189,8 +267,37 @@ export default function App() {
     ]);
   };
 
-  // --- AUTH HANDLERS ---
-  const handleLogin = (e) => {
+  // --- AUTH HANDLERS (with 6-digit Email OTP Code) ---
+  const sendOtpCode = async (email, mode, userObj) => {
+    setOtpStatus('');
+    setOtpInput('');
+    if (supabase && supabase.auth && typeof supabase.auth.signInWithOtp === 'function') {
+      try {
+        const { error } = await supabase.auth.signInWithOtp({
+          email: email,
+          options: { shouldCreateUser: mode === 'signup' }
+        });
+        if (error) {
+          setAuthError(error.message || 'Could not send verification code.');
+          return;
+        }
+        setOtpStep({ mode, email, user: userObj, code: null });
+        setOtpStatus('A 6-digit verification code has been sent to ' + email);
+        showToast('Verification code sent to ' + email);
+        return;
+      } catch (err) {
+        setAuthError('Failed to send email code. Please try again.');
+        return;
+      }
+    }
+    // Local / Preview fallback code so the flow can be tested without Supabase Auth
+    const demoCode = String(Math.floor(100000 + Math.random() * 900000));
+    setOtpStep({ mode, email, user: userObj, code: demoCode });
+    setOtpStatus('Demo mode code for ' + email + ': ' + demoCode);
+    showToast('Verification code generated: ' + demoCode, 'info');
+  };
+
+  const handleLogin = async (e) => {
     e.preventDefault();
     setAuthError('');
     const found = users.find(
@@ -204,18 +311,10 @@ export default function App() {
       setAuthError('This account is suspended. Contact an Administrator.');
       return;
     }
-    const nowStr = new Date().toLocaleString();
-    const updatedUser = { ...found, lastLogin: nowStr };
-    setUsers((prev) => prev.map((u) => (u.id === found.id ? updatedUser : u)));
-    setCurrentUser(updatedUser);
-    addAuditLog('Logged into portal (' + found.role + ')', found.email);
-    setLoginEmail('');
-    setLoginPassword('');
-    setActiveTab('dashboard');
-    showToast('Welcome back, ' + found.name);
+    await sendOtpCode(found.email, 'login', found);
   };
 
-  const handleSignup = (e) => {
+  const handleSignup = async (e) => {
     e.preventDefault();
     setAuthError('');
     const emailClean = signupForm.email.trim().toLowerCase();
@@ -227,7 +326,6 @@ export default function App() {
       setAuthError('An account with that email already exists.');
       return;
     }
-    const nowStr = new Date().toLocaleString();
     const newUser = {
       id: 'USR-' + Math.floor(10 + Math.random() * 89),
       name: signupForm.name.trim(),
@@ -235,14 +333,74 @@ export default function App() {
       password: signupForm.password,
       role: 'Cashier',
       status: 'Active',
-      lastLogin: nowStr
+      lastLogin: 'Never'
     };
-    setUsers((prev) => [...prev, newUser]);
-    setCurrentUser(newUser);
-    addAuditLog('Self-registered new account: ' + newUser.email + ' (Cashier)', newUser.email);
-    setSignupForm({ name: '', email: '', password: '' });
+    await sendOtpCode(emailClean, 'signup', newUser);
+  };
+
+  const handleVerifyOtp = async (e) => {
+    e.preventDefault();
+    if (!otpStep) return;
+    setAuthError('');
+    const entered = otpInput.trim();
+    if (entered.length < 6) {
+      setAuthError('Please enter the 6-digit code sent to your email.');
+      return;
+    }
+
+    if (supabase && supabase.auth && typeof supabase.auth.verifyOtp === 'function' && !otpStep.code) {
+      try {
+        const { error } = await supabase.auth.verifyOtp({
+          email: otpStep.email,
+          token: entered,
+          type: 'email'
+        });
+        if (error) {
+          setAuthError(error.message || 'Invalid or expired code.');
+          return;
+        }
+      } catch (err) {
+        setAuthError('Could not verify code. Please try again.');
+        return;
+      }
+    } else if (otpStep.code && entered !== otpStep.code) {
+      setAuthError('Incorrect verification code. Please check and try again.');
+      return;
+    }
+
+    const nowStr = new Date().toLocaleString();
+    const targetUser = { ...otpStep.user, lastLogin: nowStr };
+
+    if (otpStep.mode === 'signup') {
+      setUsers((prev) => [...prev, targetUser]);
+      if (supabase) {
+        supabase.from('app_users').upsert([{
+          id: targetUser.id,
+          name: targetUser.name,
+          email: targetUser.email,
+          role: targetUser.role,
+          status: targetUser.status,
+          last_login: targetUser.lastLogin
+        }]).then(({ error }) => {
+          if (error) console.error('Signup sync error:', error);
+        });
+      }
+      addAuditLog('Self-registered & verified account: ' + targetUser.email + ' (Cashier)', targetUser.email);
+      setSignupForm({ name: '', email: '', password: '' });
+      showToast('Email verified! Account created.');
+    } else {
+      setUsers((prev) => prev.map((u) => (u.id === targetUser.id ? targetUser : u)));
+      addAuditLog('Signed in with email OTP (' + targetUser.role + ')', targetUser.email);
+      setLoginEmail('');
+      setLoginPassword('');
+      showToast('Welcome back, ' + targetUser.name);
+    }
+
+    setCurrentUser(targetUser);
+    setOtpStep(null);
+    setOtpInput('');
+    setOtpStatus('');
     setActiveTab('dashboard');
-    showToast('Account created successfully!');
   };
 
   const handleLogout = () => {
@@ -272,6 +430,18 @@ export default function App() {
       lastLogin: 'Never'
     };
     setUsers((prev) => [...prev, created]);
+    if (supabase) {
+      supabase.from('app_users').upsert([{
+        id: created.id,
+        name: created.name,
+        email: created.email,
+        role: created.role,
+        status: created.status,
+        last_login: created.lastLogin
+      }]).then(({ error }) => {
+        if (error) console.error('User sync error:', error);
+      });
+    }
     addAuditLog('Created user account: ' + created.email + ' (' + created.role + ')');
     setNewUserForm({ name: '', email: '', password: '', role: 'Cashier' });
     showToast('Added user ' + created.name);
@@ -282,6 +452,11 @@ export default function App() {
       prev.map((u) => {
         if (u.id !== id) return u;
         const nextStatus = u.status === 'Active' ? 'Suspended' : 'Active';
+        if (supabase) {
+          supabase.from('app_users').update({ status: nextStatus }).eq('id', u.id).then(({ error }) => {
+            if (error) console.error('User status sync error:', error);
+          });
+        }
         addAuditLog('Changed status of ' + u.email + ' to ' + nextStatus);
         return { ...u, status: nextStatus };
       })
@@ -294,6 +469,11 @@ export default function App() {
       return;
     }
     setUsers((prev) => prev.filter((u) => u.id !== id));
+    if (supabase) {
+      supabase.from('app_users').delete().eq('id', id).then(({ error }) => {
+        if (error) console.error('User delete sync error:', error);
+      });
+    }
     addAuditLog('Deleted user account: ' + email);
     showToast('Removed user ' + email, 'info');
   };
@@ -359,12 +539,41 @@ export default function App() {
       profit: cartProfit
     };
     setSales((prev) => [saleRecord, ...prev]);
-    setProducts((prev) =>
-      prev.map((p) => {
-        const sold = cart.find((c) => c.id === p.id);
-        return sold ? { ...p, stock: Math.max(0, p.stock - sold.qty) } : p;
-      })
-    );
+    const updatedProducts = products.map((p) => {
+      const sold = cart.find((c) => c.id === p.id);
+      return sold ? { ...p, stock: Math.max(0, p.stock - sold.qty) } : p;
+    });
+    setProducts(updatedProducts);
+
+    if (supabase) {
+      supabase.from('sales').insert([{
+        id: saleRecord.id,
+        date: saleRecord.date,
+        timestamp: saleRecord.timestamp,
+        customer: saleRecord.customer,
+        payment_method: saleRecord.paymentMethod,
+        items: saleRecord.items,
+        subtotal: saleRecord.subtotal,
+        discount: saleRecord.discount,
+        total: saleRecord.total,
+        profit: saleRecord.profit
+      }]).then(({ error }) => {
+        if (error) console.error('Sale sync error:', error);
+      });
+
+      cart.forEach((sold) => {
+        const prod = updatedProducts.find((p) => p.id === sold.id);
+        if (prod) {
+          supabase.from('products').update({
+            stock: prod.stock,
+            updated_at: new Date().toISOString()
+          }).eq('id', prod.id).then(({ error }) => {
+            if (error) console.error('Stock sync error:', error);
+          });
+        }
+      });
+    }
+
     addAuditLog('Completed sale ' + saleRecord.id + ' for ' + formatTZS(saleRecord.total));
     setCart([]);
     setDiscount(0);
@@ -376,26 +585,40 @@ export default function App() {
     e.preventDefault();
     if (!newProduct.name.trim()) return;
     if (editingProductId) {
+      const updated = {
+        sku: newProduct.sku.trim(),
+        name: newProduct.name.trim(),
+        category: newProduct.category,
+        packUnit: newProduct.packUnit || 'Unit',
+        sellingUnit: newProduct.sellingUnit || 'Unit',
+        stock: Number(newProduct.stock || 0),
+        minReorder: Number(newProduct.minReorder || 10),
+        buyingPrice: Number(newProduct.buyingPrice || 0),
+        sellingPrice: Number(newProduct.sellingPrice || 0),
+        expiryDate: newProduct.expiryDate,
+        supplier: newProduct.supplier.trim()
+      };
       setProducts((prev) =>
-        prev.map((p) =>
-          p.id === editingProductId
-            ? {
-                ...p,
-                sku: newProduct.sku.trim() || p.sku,
-                name: newProduct.name.trim(),
-                category: newProduct.category,
-                packUnit: newProduct.packUnit || 'Unit',
-                sellingUnit: newProduct.sellingUnit || 'Unit',
-                stock: Number(newProduct.stock || 0),
-                minReorder: Number(newProduct.minReorder || 10),
-                buyingPrice: Number(newProduct.buyingPrice || 0),
-                sellingPrice: Number(newProduct.sellingPrice || 0),
-                expiryDate: newProduct.expiryDate,
-                supplier: newProduct.supplier.trim()
-              }
-            : p
-        )
+        prev.map((p) => (p.id === editingProductId ? { ...p, ...updated, sku: updated.sku || p.sku } : p))
       );
+      if (supabase) {
+        supabase.from('products').update({
+          sku: updated.sku,
+          name: updated.name,
+          category: updated.category,
+          pack_unit: updated.packUnit,
+          selling_unit: updated.sellingUnit,
+          stock: updated.stock,
+          min_reorder: updated.minReorder,
+          buying_price: updated.buyingPrice,
+          selling_price: updated.sellingPrice,
+          expiry_date: updated.expiryDate,
+          supplier: updated.supplier,
+          updated_at: new Date().toISOString()
+        }).eq('id', editingProductId).then(({ error }) => {
+          if (error) console.error('Product update sync error:', error);
+        });
+      }
       addAuditLog('Updated product details: ' + newProduct.name.trim());
       showToast('Updated ' + newProduct.name.trim());
     } else {
@@ -414,6 +637,24 @@ export default function App() {
         supplier: newProduct.supplier.trim()
       };
       setProducts((prev) => [created, ...prev]);
+      if (supabase) {
+        supabase.from('products').upsert([{
+          id: created.id,
+          sku: created.sku,
+          name: created.name,
+          category: created.category,
+          pack_unit: created.packUnit,
+          selling_unit: created.sellingUnit,
+          stock: created.stock,
+          min_reorder: created.minReorder,
+          buying_price: created.buyingPrice,
+          selling_price: created.sellingPrice,
+          expiry_date: created.expiryDate,
+          supplier: created.supplier
+        }]).then(({ error }) => {
+          if (error) console.error('Product insert sync error:', error);
+        });
+      }
       addAuditLog('Added product: ' + created.name);
       showToast('Added ' + created.name + ' to inventory');
     }
@@ -445,12 +686,29 @@ export default function App() {
 
   const handleAdjustStock = (id, delta) => {
     setProducts((prev) =>
-      prev.map((p) => (p.id === id ? { ...p, stock: Math.max(0, p.stock + delta) } : p))
+      prev.map((p) => {
+        if (p.id !== id) return p;
+        const nextStock = Math.max(0, p.stock + delta);
+        if (supabase) {
+          supabase.from('products').update({
+            stock: nextStock,
+            updated_at: new Date().toISOString()
+          }).eq('id', p.id).then(({ error }) => {
+            if (error) console.error('Stock adjust sync error:', error);
+          });
+        }
+        return { ...p, stock: nextStock };
+      })
     );
   };
 
   const handleDeleteProduct = (id, name) => {
     setProducts((prev) => prev.filter((p) => p.id !== id));
+    if (supabase) {
+      supabase.from('products').delete().eq('id', id).then(({ error }) => {
+        if (error) console.error('Product delete sync error:', error);
+      });
+    }
     addAuditLog('Removed product: ' + name);
     showToast('Removed ' + name, 'info');
   };
@@ -467,6 +725,11 @@ export default function App() {
       date: reportDate
     };
     setExpenses((prev) => [rec, ...prev]);
+    if (supabase) {
+      supabase.from('expenses').insert([rec]).then(({ error }) => {
+        if (error) console.error('Expense sync error:', error);
+      });
+    }
     addAuditLog('Recorded expense: ' + rec.description + ' (' + formatTZS(rec.amount) + ')');
     setExpenseForm({ description: '', category: 'Utilities', amount: '' });
     showToast('Expense recorded');
@@ -484,6 +747,11 @@ export default function App() {
       date: reportDate
     };
     setPurchases((prev) => [rec, ...prev]);
+    if (supabase) {
+      supabase.from('purchases_log').insert([rec]).then(({ error }) => {
+        if (error) console.error('Purchase sync error:', error);
+      });
+    }
     addAuditLog('Recorded stock purchase: ' + rec.description);
     setPurchaseForm({ description: '', supplier: '', type: 'Cash', amount: '' });
     showToast('Purchase recorded');
@@ -499,6 +767,11 @@ export default function App() {
       date: reportDate
     };
     setDebtCollections((prev) => [rec, ...prev]);
+    if (supabase) {
+      supabase.from('debt_collections').insert([rec]).then(({ error }) => {
+        if (error) console.error('Debt sync error:', error);
+      });
+    }
     addAuditLog('Collected debt from ' + rec.customer + ' (' + formatTZS(rec.amount) + ')');
     setDebtForm({ customer: '', amount: '' });
     showToast('Debt collection logged');
@@ -515,7 +788,6 @@ export default function App() {
     [products]
   );
 
-  // Daily report calculations
   const daySales = useMemo(() => sales.filter((s) => s.date === reportDate), [sales, reportDate]);
   const dayExpenses = useMemo(() => expenses.filter((e) => e.date === reportDate), [expenses, reportDate]);
   const dayPurchases = useMemo(() => purchases.filter((p) => p.date === reportDate), [purchases, reportDate]);
@@ -528,7 +800,6 @@ export default function App() {
   const dayDebtTotal = dayDebts.reduce((s, x) => s + x.amount, 0);
   const dayNetCash = dayRevenue + dayDebtTotal - dayExpenseTotal - dayPurchaseTotal;
 
-  // Monthly report calculations
   const monthSales = useMemo(() => sales.filter((s) => s.date && s.date.startsWith(reportMonth)), [sales, reportMonth]);
   const monthExpenses = useMemo(() => expenses.filter((e) => e.date && e.date.startsWith(reportMonth)), [expenses, reportMonth]);
   const monthPurchases = useMemo(() => purchases.filter((p) => p.date && p.date.startsWith(reportMonth)), [purchases, reportMonth]);
@@ -541,7 +812,6 @@ export default function App() {
   const monthDebtTotal = monthDebts.reduce((s, x) => s + x.amount, 0);
   const monthNetCash = monthRevenue + monthDebtTotal - monthExpenseTotal - monthPurchaseTotal;
 
-  // Inventory Analysis & Recommendations
   const inventoryAnalysis = useMemo(() => {
     const outOfStock = products.filter((p) => p.stock <= 0);
     const lowStock = products.filter((p) => p.stock > 0 && p.stock <= p.minReorder);
@@ -587,7 +857,6 @@ export default function App() {
     return { outOfStock, lowStock, expiringSoon, expired, topSellers, recommendations };
   }, [products, daySales, monthSales, reportMode]);
 
-  // Chart data (last 7 days)
   const chartData = useMemo(() => {
     const days = [];
     for (let i = 6; i >= 0; i--) {
@@ -671,7 +940,52 @@ export default function App() {
               </div>
             )}
 
-            {authMode === 'login' ? (
+            {otpStep ? (
+              <form onSubmit={handleVerifyOtp} className="space-y-4">
+                {otpStatus && (
+                  <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs font-medium">
+                    {otpStatus}
+                  </div>
+                )}
+                <div>
+                  <label className="block text-xs font-semibold text-slate-700 mb-1">
+                    Enter 6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={otpInput}
+                    onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, ''))}
+                    placeholder="123456"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 text-center text-lg tracking-widest font-bold focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  className="w-full py-2.5 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-semibold text-sm shadow-md transition"
+                >
+                  Verify Code & Continue
+                </button>
+                <div className="flex items-center justify-between text-xs pt-1">
+                  <button
+                    type="button"
+                    onClick={() => sendOtpCode(otpStep.email, otpStep.mode, otpStep.user)}
+                    className="text-emerald-700 font-semibold hover:underline"
+                  >
+                    Resend code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setOtpStep(null); setOtpInput(''); setAuthError(''); setOtpStatus(''); }}
+                    className="text-slate-500 hover:text-slate-700"
+                  >
+                    Back
+                  </button>
+                </div>
+              </form>
+            ) : authMode === 'login' ? (
               <form onSubmit={handleLogin} className="space-y-4">
                 <div>
                   <label className="block text-xs font-semibold text-slate-700 mb-1">Email Address</label>
@@ -772,7 +1086,6 @@ export default function App() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 flex flex-col md:flex-row font-sans">
-      {/* Toast Notification */}
       {toast && (
         <div
           className={'fixed top-4 right-4 z-50 px-4 py-3 rounded-xl shadow-lg text-sm font-medium text-white flex items-center gap-2 ' + (toast.type === 'error' ? 'bg-red-600' : toast.type === 'info' ? 'bg-slate-800' : 'bg-emerald-700')}
@@ -782,7 +1095,6 @@ export default function App() {
         </div>
       )}
 
-      {/* Sidebar Navigation */}
       <aside className="w-full md:w-64 bg-emerald-950 text-white flex flex-col shrink-0">
         <div className="p-5 border-b border-emerald-900">
           <img
@@ -792,6 +1104,9 @@ export default function App() {
           />
           <h2 className="font-bold text-base tracking-wide text-emerald-100">IBUMA AGROVET</h2>
           <p className="text-xs text-emerald-400 mt-0.5">{currentUser.name} • {currentUser.role}</p>
+          <p className="text-[11px] text-emerald-300/80 mt-1">
+            {supabase ? 'Cloud Sync: Connected' : 'Cloud Sync: Local Mode'}
+          </p>
         </div>
 
         <nav className="flex-1 p-3 space-y-1 overflow-x-auto flex md:flex-col gap-1">
@@ -822,9 +1137,7 @@ export default function App() {
         </div>
       </aside>
 
-      {/* Main Content Area */}
       <main className="flex-1 p-4 md:p-6 overflow-y-auto max-h-screen">
-        {/* --- DASHBOARD --- */}
         {activeTab === 'dashboard' && (
           <div className="space-y-6">
             <div className="rounded-2xl overflow-hidden bg-gradient-to-r from-emerald-800 to-teal-700 text-white p-6 shadow-md flex flex-col md:flex-row md:items-center justify-between gap-4">
@@ -918,7 +1231,6 @@ export default function App() {
           </div>
         )}
 
-        {/* --- POINT OF SALE (POS) --- */}
         {activeTab === 'pos' && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             <div className="lg:col-span-2 space-y-4">
@@ -967,7 +1279,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Cart Panel */}
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm p-5 flex flex-col h-fit sticky top-4">
               <h3 className="font-bold text-slate-900 text-lg mb-3 flex items-center gap-2">
                 <ShoppingCart className="w-5 h-5 text-emerald-700" />
@@ -1043,7 +1354,6 @@ export default function App() {
           </div>
         )}
 
-        {/* --- INVENTORY --- */}
         {activeTab === 'inventory' && (
           <div className="space-y-4">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1179,7 +1489,6 @@ export default function App() {
           </div>
         )}
 
-        {/* --- REPORTS & FINANCE --- */}
         {activeTab === 'reports' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1250,7 +1559,6 @@ export default function App() {
               </div>
             </div>
 
-            {/* Inventory Analysis & Recommendations Panel */}
             <div className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h3 className="font-bold text-slate-900 flex items-center gap-2">
@@ -1314,7 +1622,6 @@ export default function App() {
           </div>
         )}
 
-        {/* --- ADMIN PANEL --- */}
         {activeTab === 'admin' && currentUser.role === 'Admin' && (
           <div className="space-y-6">
             <h2 className="text-xl font-bold text-slate-900">Admin Control Panel</h2>
