@@ -60,17 +60,9 @@ import {
 // --- UTILITY FUNCTIONS ---
 const formatTZS = (amount, decimals = 2) => {
   if (isNaN(amount) || amount === null || amount === undefined) return decimals === 2 ? 'TZS 0.00' : 'TZS 0';
- return 'TZS '+Number(amount).toLocaleString('en-US', {
+  return 'TZS ' + Number(amount).toLocaleString('en-US', {
     minimumFractionDigits: decimals,
     maximumFractionDigits: decimals
-  }); 
-};
-
-const formatNum = (amount) => {
-  if (isNaN(amount) || amount === null || amount === undefined) return '0.00';
-  return Number(amount).toLocaleString('en-US', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2
   });
 };
 
@@ -603,8 +595,7 @@ export default function App() {
   const addAuditLog = (action, actorEmail) => {
     const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
     setAuditLogs((prev) => [
-       { id: 'AUD-' + Math.floor(100 + Math.random() * 900), time: nowStr, user: actorEmail || currentUser?.email || 'system', action },
-
+      { id: 'AUD-' + Math.floor(100 + Math.random() * 900), time: nowStr, user: actorEmail || currentUser?.email || 'system', action },
       ...prev.slice(0, 49)
     ]);
   };
@@ -615,7 +606,7 @@ export default function App() {
     setSignupSuccess('');
     const found = users.find((u) => u.email.toLowerCase() === loginEmail.trim().toLowerCase() && u.password === loginPassword);
     if (!found) {
-      setLoginError('Invalid email or password. Try one of the demo credentials below.');
+      setLoginError('Invalid email or password. Please try again.');
       return;
     }
     if (found.status !== 'Active') {
@@ -626,8 +617,7 @@ export default function App() {
     const updatedUser = { ...found, lastLogin: nowStr };
     setUsers((prev) => prev.map((u) => (u.id === found.id ? updatedUser : u)));
     setCurrentUser(updatedUser);
-        addAuditLog('Logged into portal (' + found.role + ')', found.email);
-
+    addAuditLog('Logged into portal (' + found.role + ')', found.email);
     setLoginEmail('');
     setLoginPassword('');
     setActiveTab('dashboard');
@@ -660,8 +650,7 @@ export default function App() {
 
     const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
     const newUser = {
-          id: 'USR-' + Math.floor(10 + Math.random() * 89),
-
+      id: 'USR-' + Math.floor(10 + Math.random() * 89),
       name: cleanName,
       email: cleanEmail,
       password: signupForm.password,
@@ -672,8 +661,7 @@ export default function App() {
 
     setUsers((prev) => [...prev, newUser]);
     setCurrentUser(newUser);
-        addAuditLog('Self-registered new account: ' + newUser.email + ' (Cashier)', newUser.email);
-
+    addAuditLog('Self-registered new account: ' + newUser.email + ' (Cashier)', newUser.email);
     setSignupForm({ name: '', email: '', password: '', confirmPassword: '' });
     setActiveTab('dashboard');
   };
@@ -692,7 +680,7 @@ export default function App() {
       return;
     }
     const created = {
-      id: `USR-${Math.floor(10 + Math.random() * 89)}`,
+      id: 'USR-' + Math.floor(10 + Math.random() * 89),
       name: newUserForm.name.trim(),
       email: newUserForm.email.trim().toLowerCase(),
       password: newUserForm.password,
@@ -701,9 +689,9 @@ export default function App() {
       lastLogin: 'Never'
     };
     setUsers((prev) => [...prev, created]);
-    addAuditLog(`Created user account: ${created.email} (${created.role})`);
+    addAuditLog('Created user account: ' + created.email + ' (' + created.role + ')');
     setNewUserForm({ name: '', email: '', password: '', role: 'Cashier' });
-    showToast(`User "${created.name}" created!`);
+    showToast('User "' + created.name + '" created!');
   };
 
   const handleToggleUserStatus = (id) => {
@@ -1322,44 +1310,17 @@ export default function App() {
       <div className="min-h-screen bg-slate-950 text-white flex items-center justify-center p-4 font-sans">
         <div className="max-w-4xl w-full grid grid-cols-1 md:grid-cols-2 bg-slate-900 border border-slate-800 rounded-3xl overflow-hidden shadow-2xl">
           {/* Brand Panel */}
-          <div className="p-8 sm:p-10 bg-gradient-to-br from-emerald-900 via-emerald-950 to-slate-900 flex flex-col justify-between">
-            <div>
-              <div className="w-12 h-12 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/30 mb-6">
-                <Sparkles className="w-7 h-7 text-slate-950" />
-              </div>
-              <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">Secure Staff Portal</p>
-              <h1 className="text-2xl sm:text-3xl font-extrabold mt-2 leading-tight">
-                IBUMA AGRICULTURAL SOLUTIONS
-              </h1>
-              <p className="text-sm text-emerald-100/80 mt-3 leading-relaxed">
-                Sign in to access live agrovet inventory tracking, Point of Sale, AI Agent insights, Daily/Monthly reports, and administrative controls.
-              </p>
+          <div className="p-8 sm:p-10 bg-gradient-to-br from-emerald-900 via-emerald-950 to-slate-900 flex flex-col justify-center">
+            <div className="w-12 h-12 rounded-2xl bg-emerald-500 flex items-center justify-center shadow-lg shadow-emerald-500/30 mb-6">
+              <Sparkles className="w-7 h-7 text-slate-950" />
             </div>
-
-            <div className="mt-8 pt-6 border-t border-emerald-800/60 space-y-2">
-              <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Quick Demo Credentials</p>
-              <div className="grid grid-cols-1 gap-1.5 text-xs">
-                {[
-                  { label: 'Admin Panel Access', email: 'admin@ibuma.co.tz', pass: 'admin123' },
-                  { label: 'Store Manager', email: 'manager@ibuma.co.tz', pass: 'manager123' },
-                  { label: 'POS Cashier', email: 'cashier@ibuma.co.tz', pass: 'cashier123' }
-                ].map((demo) => (
-                  <button
-                    key={demo.email}
-                    type="button"
-                    onClick={() => {
-                      setLoginEmail(demo.email);
-                      setLoginPassword(demo.pass);
-                      setLoginError('');
-                    }}
-                    className="flex items-center justify-between px-3 py-2 rounded-xl bg-slate-950/50 hover:bg-slate-950/80 border border-emerald-700/40 text-left transition"
-                  >
-                    <span className="font-semibold text-white">{demo.label}</span>
-                    <span className="font-mono text-[11px] text-emerald-300">{demo.email}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
+            <p className="text-xs font-bold uppercase tracking-[0.2em] text-emerald-400">Secure Staff Portal</p>
+            <h1 className="text-2xl sm:text-3xl font-extrabold mt-2 leading-tight">
+              IBUMA AGRICULTURAL SOLUTIONS
+            </h1>
+            <p className="text-sm text-emerald-100/80 mt-3 leading-relaxed">
+              Sign in to access live agrovet inventory tracking, Point of Sale, AI Agent insights, Daily/Monthly reports, and administrative controls.
+            </p>
           </div>
 
           {/* Login Form Panel */}
@@ -1435,7 +1396,7 @@ export default function App() {
                       required
                       value={loginEmail}
                       onChange={(e) => setLoginEmail(e.target.value)}
-                      placeholder="admin@ibuma.co.tz"
+                      placeholder="you@ibuma.co.tz"
                       className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
                   </div>
@@ -2562,7 +2523,7 @@ export default function App() {
                       placeholder="Amount (TZS)"
                       value={purchaseForm.amount}
                       onChange={(e) => setPurchaseForm({ ...purchaseForm, amount: e.target.value })}
-                      className="px-3 py-2 rounded-xl border border-slate-200"
+                      className="w-full px-3 py-2 rounded-xl border border-slate-200"
                     />
                   </div>
                   <button type="submit" className="w-full py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
