@@ -617,32 +617,42 @@ export default function App() {
       try {
         const { data, error } = await db.from('products').select('*').order('created_at', { ascending: false });
         if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
-          setProducts(
-            data.map((row) => ({
-              id: row.id,
-              sku: row.sku || '',
-              name: row.name,
-              category: row.category || 'Seeds',
-              packUnit: row.pack_unit || row.selling_unit || 'Piece',
-              sellingUnit: row.selling_unit || row.pack_unit || 'Piece',
-              stock: Number(row.stock ?? 0),
-              minReorder: Number(row.min_reorder ?? 5),
-              buyingPrice: Number(row.buying_price ?? 0),
-              sellingPrice: Number(row.selling_price ?? 0),
-              expiryDate: row.expiry_date || '',
-              supplier: row.supplier || ''
-            }))
+if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
+  setProducts(data.map(mapProductRow));
+}
+
           );
         }
       } catch {
         // Keep local cache if offline
       }
     })();
+    const channel = db
+  .channel('shared-products-sync')
+  .on(
+    'postgres_changes',
+    { event: '*', schema: 'public', table: 'products' },
+    (payload) => {
+      if (payload.eventType === 'INSERT') {
+        const incoming = mapProductRow(payload.new);
+        setProducts((prev) => (prev.some((p) => p.id === incoming.id) ? prev : [incoming, ...prev]));
+      } else if (payload.eventType === 'UPDATE') {
+        const updated = mapProductRow(payload.new);
+        setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+      } else if (payload.eventType === 'DELETE') {
+        setProducts((prev) => prev.filter((p) => p.id !== payload.old.id));
+      }
+    }
+  )
+  .subscribe();
 
-    return () => {
-      cancelled = true;
-      authSub?.subscription?.unsubscribe?.();
-    };
+
+return () => {
+  cancelled = true;
+  authSub?.subscription?.unsubscribe?.();
+  db.removeChannel(channel);
+};
+
   }, []);
 
   useEffect(() => {
