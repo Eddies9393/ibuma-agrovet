@@ -154,13 +154,16 @@ export default function App() {
   // Inventory form state
   const [invSearch, setInvSearch] = useState('');
   const [showAddProduct, setShowAddProduct] = useState(false);
+  const [editingProductId, setEditingProductId] = useState(null);
   const [newProduct, setNewProduct] = useState({
     name: '', sku: '', category: 'Seeds', packUnit: 'Pack', sellingUnit: 'Pack',
     stock: 0, minReorder: 10, buyingPrice: 0, sellingPrice: 0, expiryDate: '', supplier: ''
   });
 
   // Finance / Report state
+  const [reportMode, setReportMode] = useState('daily');
   const [reportDate, setReportDate] = useState(getTodayStr());
+  const [reportMonth, setReportMonth] = useState(getTodayStr().slice(0, 7));
   const [expenseForm, setExpenseForm] = useState({ description: '', category: 'Utilities', amount: '' });
   const [purchaseForm, setPurchaseForm] = useState({ description: '', supplier: '', type: 'Cash', amount: '' });
   const [debtForm, setDebtForm] = useState({ customer: '', amount: '' });
@@ -372,28 +375,72 @@ export default function App() {
   const handleAddProduct = (e) => {
     e.preventDefault();
     if (!newProduct.name.trim()) return;
-    const created = {
-      id: 'PRD-' + Math.floor(100 + Math.random() * 900),
-      sku: newProduct.sku.trim() || 'SKU-' + Math.floor(100 + Math.random() * 900),
-      name: newProduct.name.trim(),
-      category: newProduct.category,
-      packUnit: newProduct.packUnit || 'Unit',
-      sellingUnit: newProduct.sellingUnit || 'Unit',
-      stock: Number(newProduct.stock || 0),
-      minReorder: Number(newProduct.minReorder || 10),
-      buyingPrice: Number(newProduct.buyingPrice || 0),
-      sellingPrice: Number(newProduct.sellingPrice || 0),
-      expiryDate: newProduct.expiryDate,
-      supplier: newProduct.supplier.trim()
-    };
-    setProducts((prev) => [created, ...prev]);
-    addAuditLog('Added product: ' + created.name);
+    if (editingProductId) {
+      setProducts((prev) =>
+        prev.map((p) =>
+          p.id === editingProductId
+            ? {
+                ...p,
+                sku: newProduct.sku.trim() || p.sku,
+                name: newProduct.name.trim(),
+                category: newProduct.category,
+                packUnit: newProduct.packUnit || 'Unit',
+                sellingUnit: newProduct.sellingUnit || 'Unit',
+                stock: Number(newProduct.stock || 0),
+                minReorder: Number(newProduct.minReorder || 10),
+                buyingPrice: Number(newProduct.buyingPrice || 0),
+                sellingPrice: Number(newProduct.sellingPrice || 0),
+                expiryDate: newProduct.expiryDate,
+                supplier: newProduct.supplier.trim()
+              }
+            : p
+        )
+      );
+      addAuditLog('Updated product details: ' + newProduct.name.trim());
+      showToast('Updated ' + newProduct.name.trim());
+    } else {
+      const created = {
+        id: 'PRD-' + Math.floor(100 + Math.random() * 900),
+        sku: newProduct.sku.trim() || 'SKU-' + Math.floor(100 + Math.random() * 900),
+        name: newProduct.name.trim(),
+        category: newProduct.category,
+        packUnit: newProduct.packUnit || 'Unit',
+        sellingUnit: newProduct.sellingUnit || 'Unit',
+        stock: Number(newProduct.stock || 0),
+        minReorder: Number(newProduct.minReorder || 10),
+        buyingPrice: Number(newProduct.buyingPrice || 0),
+        sellingPrice: Number(newProduct.sellingPrice || 0),
+        expiryDate: newProduct.expiryDate,
+        supplier: newProduct.supplier.trim()
+      };
+      setProducts((prev) => [created, ...prev]);
+      addAuditLog('Added product: ' + created.name);
+      showToast('Added ' + created.name + ' to inventory');
+    }
     setNewProduct({
       name: '', sku: '', category: 'Seeds', packUnit: 'Pack', sellingUnit: 'Pack',
       stock: 0, minReorder: 10, buyingPrice: 0, sellingPrice: 0, expiryDate: '', supplier: ''
     });
+    setEditingProductId(null);
     setShowAddProduct(false);
-    showToast('Added ' + created.name + ' to inventory');
+  };
+
+  const handleEditProduct = (product) => {
+    setEditingProductId(product.id);
+    setNewProduct({
+      name: product.name || '',
+      sku: product.sku || '',
+      category: product.category || 'Seeds',
+      packUnit: product.packUnit || 'Pack',
+      sellingUnit: product.sellingUnit || 'Pack',
+      stock: product.stock || 0,
+      minReorder: product.minReorder || 10,
+      buyingPrice: product.buyingPrice || 0,
+      sellingPrice: product.sellingPrice || 0,
+      expiryDate: product.expiryDate || '',
+      supplier: product.supplier || ''
+    });
+    setShowAddProduct(true);
   };
 
   const handleAdjustStock = (id, delta) => {
@@ -481,6 +528,65 @@ export default function App() {
   const dayDebtTotal = dayDebts.reduce((s, x) => s + x.amount, 0);
   const dayNetCash = dayRevenue + dayDebtTotal - dayExpenseTotal - dayPurchaseTotal;
 
+  // Monthly report calculations
+  const monthSales = useMemo(() => sales.filter((s) => s.date && s.date.startsWith(reportMonth)), [sales, reportMonth]);
+  const monthExpenses = useMemo(() => expenses.filter((e) => e.date && e.date.startsWith(reportMonth)), [expenses, reportMonth]);
+  const monthPurchases = useMemo(() => purchases.filter((p) => p.date && p.date.startsWith(reportMonth)), [purchases, reportMonth]);
+  const monthDebts = useMemo(() => debtCollections.filter((d) => d.date && d.date.startsWith(reportMonth)), [debtCollections, reportMonth]);
+
+  const monthRevenue = monthSales.reduce((s, x) => s + x.total, 0);
+  const monthProfit = monthSales.reduce((s, x) => s + (x.profit || 0), 0);
+  const monthExpenseTotal = monthExpenses.reduce((s, x) => s + x.amount, 0);
+  const monthPurchaseTotal = monthPurchases.reduce((s, x) => s + x.amount, 0);
+  const monthDebtTotal = monthDebts.reduce((s, x) => s + x.amount, 0);
+  const monthNetCash = monthRevenue + monthDebtTotal - monthExpenseTotal - monthPurchaseTotal;
+
+  // Inventory Analysis & Recommendations
+  const inventoryAnalysis = useMemo(() => {
+    const outOfStock = products.filter((p) => p.stock <= 0);
+    const lowStock = products.filter((p) => p.stock > 0 && p.stock <= p.minReorder);
+    const expiringSoon = products.filter((p) => {
+      const days = getDaysUntilExpiry(p.expiryDate);
+      return days !== null && days >= 0 && days <= 60;
+    });
+    const expired = products.filter((p) => {
+      const days = getDaysUntilExpiry(p.expiryDate);
+      return days !== null && days < 0;
+    });
+
+    const soldCounts = {};
+    const targetSales = reportMode === 'monthly' ? monthSales : daySales;
+    targetSales.forEach((s) => {
+      if (s.items && Array.isArray(s.items)) {
+        s.items.forEach((it) => {
+          soldCounts[it.name] = (soldCounts[it.name] || 0) + it.qty;
+        });
+      }
+    });
+    const topSellers = Object.entries(soldCounts)
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 5);
+
+    const recommendations = [];
+    if (outOfStock.length > 0) {
+      recommendations.push('URGENT RESTOCK: ' + outOfStock.map((p) => p.name).join(', ') + ' are completely out of stock.');
+    }
+    if (lowStock.length > 0) {
+      recommendations.push('REORDER SOON: ' + lowStock.map((p) => p.name + ' (' + p.stock + ' left)').join(', ') + ' are at or below minimum reorder level.');
+    }
+    if (expired.length > 0) {
+      recommendations.push('REMOVE EXPIRED: ' + expired.map((p) => p.name).join(', ') + ' have passed their expiry date. Remove from active shelf.');
+    }
+    if (expiringSoon.length > 0) {
+      recommendations.push('PROMOTE EXPIRING STOCK: Run discounts or prioritize selling ' + expiringSoon.map((p) => p.name).join(', ') + ' (expiring within 60 days).');
+    }
+    if (recommendations.length === 0) {
+      recommendations.push('HEALTHY INVENTORY: Stock levels and expiry dates look good. Keep tracking daily sales.');
+    }
+
+    return { outOfStock, lowStock, expiringSoon, expired, topSellers, recommendations };
+  }, [products, daySales, monthSales, reportMode]);
+
   // Chart data (last 7 days)
   const chartData = useMemo(() => {
     const days = [];
@@ -495,18 +601,33 @@ export default function App() {
   }, [sales]);
 
   const copyDailySummary = () => {
-    const text = [
-      'IBUMA AGRICULTURAL SOLUTIONS - Daily Report (' + reportDate + ')',
-      'Sales Revenue: ' + formatTZS(dayRevenue),
-      'Gross Profit: ' + formatTZS(dayProfit),
-      'Debt Collected: ' + formatTZS(dayDebtTotal),
-      'Expenses: ' + formatTZS(dayExpenseTotal),
-      'Stock Purchases: ' + formatTZS(dayPurchaseTotal),
-      'Net Cash Position: ' + formatTZS(dayNetCash)
-    ].join('\n');
+    const isMonthly = reportMode === 'monthly';
+    const header = isMonthly
+      ? 'IBUMA AGRICULTURAL SOLUTIONS - Monthly Report (' + reportMonth + ')'
+      : 'IBUMA AGRICULTURAL SOLUTIONS - Daily Report (' + reportDate + ')';
+    const rev = isMonthly ? monthRevenue : dayRevenue;
+    const prof = isMonthly ? monthProfit : dayProfit;
+    const dbt = isMonthly ? monthDebtTotal : dayDebtTotal;
+    const exp = isMonthly ? monthExpenseTotal : dayExpenseTotal;
+    const pur = isMonthly ? monthPurchaseTotal : dayPurchaseTotal;
+    const net = isMonthly ? monthNetCash : dayNetCash;
+
+    const lines = [
+      header,
+      'Sales Revenue: ' + formatTZS(rev),
+      'Gross Profit: ' + formatTZS(prof),
+      'Debt Collected: ' + formatTZS(dbt),
+      'Expenses: ' + formatTZS(exp),
+      'Stock Purchases: ' + formatTZS(pur),
+      'Net Cash Position: ' + formatTZS(net),
+      '',
+      '--- INVENTORY ANALYSIS & RECOMMENDATIONS ---',
+      'Total Products: ' + products.length + ' | Low Stock: ' + inventoryAnalysis.lowStock.length + ' | Out of Stock: ' + inventoryAnalysis.outOfStock.length,
+      ...inventoryAnalysis.recommendations.map((r) => '- ' + r)
+    ];
     if (navigator.clipboard) {
-      navigator.clipboard.writeText(text);
-      showToast('Daily summary copied to clipboard!');
+      navigator.clipboard.writeText(lines.join('\n'));
+      showToast((isMonthly ? 'Monthly' : 'Daily') + ' report copied! Paste to WhatsApp or Email.');
     }
   };
 
@@ -516,13 +637,12 @@ export default function App() {
       <div className="min-h-screen bg-gradient-to-br from-emerald-950 via-emerald-900 to-slate-900 flex items-center justify-center p-4 font-sans">
         <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl overflow-hidden border border-emerald-100">
           <div className="bg-emerald-800 px-6 py-8 text-center text-white">
-            <div className="w-14 h-14 mx-auto mb-3 rounded-2xl bg-emerald-700/80 flex items-center justify-center border border-emerald-500/40 shadow-inner">
-         <img
-  src="/1001173143.png"
-  alt="IBUMA Logo"
-  className="w-20 h-20 mx-auto mb-3 rounded-2xl object-cover bg-white p-1 shadow-md"
-/>
-     
+            <img
+              src="/1001173143.png"
+              alt="IBUMA Logo"
+              className="w-20 h-20 mx-auto mb-3 rounded-2xl object-cover bg-white p-1 shadow-md"
+            />
+            <h1 className="text-xl font-bold tracking-wide">IBUMA AGRICULTURAL SOLUTIONS</h1>
             <p className="text-emerald-200 text-xs mt-1">Agrovet POS & Inventory Management Portal</p>
           </div>
 
@@ -665,6 +785,11 @@ export default function App() {
       {/* Sidebar Navigation */}
       <aside className="w-full md:w-64 bg-emerald-950 text-white flex flex-col shrink-0">
         <div className="p-5 border-b border-emerald-900">
+          <img
+            src="/1001173143.png"
+            alt="IBUMA Logo"
+            className="w-10 h-10 rounded-xl object-cover bg-white p-0.5 mb-2"
+          />
           <h2 className="font-bold text-base tracking-wide text-emerald-100">IBUMA AGROVET</h2>
           <p className="text-xs text-emerald-400 mt-0.5">{currentUser.name} • {currentUser.role}</p>
         </div>
@@ -925,88 +1050,122 @@ export default function App() {
               <h2 className="text-xl font-bold text-slate-900">Inventory Management</h2>
               <div className="flex gap-2">
                 <button
-                  onClick={() => exportToCSV(products, ['id', 'sku', 'name', 'category', 'stock', 'buyingPrice', 'sellingPrice', 'expiryDate'], 'ibuma_inventory.csv')}
+                  onClick={() => exportToCSV(products, ['id', 'sku', 'name', 'category', 'packUnit', 'sellingUnit', 'stock', 'minReorder', 'buyingPrice', 'sellingPrice', 'expiryDate', 'supplier'], 'ibuma_inventory.csv')}
                   className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium flex items-center gap-1.5 hover:bg-slate-50"
                 >
                   <Download className="w-4 h-4" /> Export CSV
                 </button>
                 <button
-                  onClick={() => setShowAddProduct(!showAddProduct)}
+                  onClick={() => {
+                    if (showAddProduct) {
+                      setShowAddProduct(false);
+                      setEditingProductId(null);
+                    } else {
+                      setEditingProductId(null);
+                      setNewProduct({
+                        name: '', sku: '', category: 'Seeds', packUnit: 'Pack', sellingUnit: 'Pack',
+                        stock: 0, minReorder: 10, buyingPrice: 0, sellingPrice: 0, expiryDate: '', supplier: ''
+                      });
+                      setShowAddProduct(true);
+                    }
+                  }}
                   className="px-4 py-2 rounded-xl bg-emerald-700 text-white text-sm font-semibold flex items-center gap-1.5 hover:bg-emerald-800"
                 >
-                  <Plus className="w-4 h-4" /> Add Product
+                  <Plus className="w-4 h-4" /> {editingProductId ? 'Cancel Edit' : 'Add Product'}
                 </button>
               </div>
             </div>
 
             {showAddProduct && (
               <form onSubmit={handleAddProduct} className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="sm:col-span-2 lg:col-span-4 font-bold text-sm text-emerald-800">
+                  {editingProductId ? 'Edit Product & Stock Details' : 'Add New Agrovet Product'}
+                </div>
                 <input required placeholder="Product Name" value={newProduct.name} onChange={(e) => setNewProduct({ ...newProduct, name: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <input placeholder="SKU (Optional)" value={newProduct.sku} onChange={(e) => setNewProduct({ ...newProduct, sku: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <select value={newProduct.category} onChange={(e) => setNewProduct({ ...newProduct, category: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm bg-white">
                   {CATEGORIES.filter((c) => c !== 'All').map((c) => <option key={c} value={c}>{c}</option>)}
                 </select>
+                <input placeholder="Supplier Name" value={newProduct.supplier} onChange={(e) => setNewProduct({ ...newProduct, supplier: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <input placeholder="Pack Unit (e.g. 50kg Bag)" value={newProduct.packUnit} onChange={(e) => setNewProduct({ ...newProduct, packUnit: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                <input type="number" placeholder="Initial Stock" value={newProduct.stock} onChange={(e) => setNewProduct({ ...newProduct, stock: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                <input placeholder="Selling Unit (e.g. Bag)" value={newProduct.sellingUnit} onChange={(e) => setNewProduct({ ...newProduct, sellingUnit: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                <input type="number" placeholder="Stock Level" value={newProduct.stock} onChange={(e) => setNewProduct({ ...newProduct, stock: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
+                <input type="number" placeholder="Min Reorder Level" value={newProduct.minReorder} onChange={(e) => setNewProduct({ ...newProduct, minReorder: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <input type="number" placeholder="Buying Price (TZS)" value={newProduct.buyingPrice} onChange={(e) => setNewProduct({ ...newProduct, buyingPrice: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <input type="number" placeholder="Selling Price (TZS)" value={newProduct.sellingPrice} onChange={(e) => setNewProduct({ ...newProduct, sellingPrice: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
                 <input type="date" value={newProduct.expiryDate} onChange={(e) => setNewProduct({ ...newProduct, expiryDate: e.target.value })} className="px-3 py-2 rounded-xl border border-slate-300 text-sm" />
-                <button type="submit" className="sm:col-span-2 lg:col-span-4 py-2.5 rounded-xl bg-emerald-700 text-white font-semibold text-sm hover:bg-emerald-800">
-                  Save Product
+                <button type="submit" className="py-2 rounded-xl bg-emerald-700 text-white font-semibold text-sm hover:bg-emerald-800">
+                  {editingProductId ? 'Update Product' : 'Save Product'}
                 </button>
               </form>
             )}
 
             <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-              <div className="p-3 border-b border-slate-200">
-                <input
-                  type="text"
-                  value={invSearch}
-                  onChange={(e) => setInvSearch(e.target.value)}
-                  placeholder="Filter inventory..."
-                  className="w-full sm:w-72 px-3 py-2 rounded-xl border border-slate-300 text-sm"
-                />
+              <div className="p-4 border-b border-slate-200 flex items-center gap-3">
+                <div className="relative flex-1 max-w-sm">
+                  <Search className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={invSearch}
+                    onChange={(e) => setInvSearch(e.target.value)}
+                    placeholder="Filter inventory by name or SKU..."
+                    className="w-full pl-9 pr-3 py-1.5 rounded-xl border border-slate-300 text-sm focus:outline-none focus:ring-2 focus:ring-emerald-600"
+                  />
+                </div>
               </div>
+
               <div className="overflow-x-auto">
                 <table className="w-full text-sm text-left">
-                  <thead className="bg-slate-50 text-slate-600 text-xs uppercase">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-600">
                     <tr>
                       <th className="p-3">Product</th>
                       <th className="p-3">Category</th>
-                      <th className="p-3">Buying</th>
-                      <th className="p-3">Selling</th>
                       <th className="p-3">Stock</th>
+                      <th className="p-3">Buying Price</th>
+                      <th className="p-3">Selling Price</th>
                       <th className="p-3">Expiry</th>
                       <th className="p-3 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100">
                     {filteredInvProducts.map((p) => {
-                      const days = getDaysUntilExpiry(p.expiryDate);
+                      const daysExp = getDaysUntilExpiry(p.expiryDate);
+                      const isLow = p.stock <= p.minReorder;
+                      const isExpiring = daysExp !== null && daysExp <= 60;
                       return (
                         <tr key={p.id} className="hover:bg-slate-50">
                           <td className="p-3">
                             <div className="font-semibold text-slate-900">{p.name}</div>
                             <div className="text-xs text-slate-500">{p.sku} • {p.packUnit}</div>
                           </td>
-                          <td className="p-3">{p.category}</td>
-                          <td className="p-3">{formatTZS(p.buyingPrice)}</td>
-                          <td className="p-3 font-semibold text-emerald-700">{formatTZS(p.sellingPrice)}</td>
                           <td className="p-3">
-                            <div className="flex items-center gap-2">
-                              <button onClick={() => handleAdjustStock(p.id, -1)} className="w-6 h-6 rounded bg-slate-200 font-bold">-</button>
-                              <span className={'font-bold ' + (p.stock <= p.minReorder ? 'text-amber-600' : '')}>{p.stock}</span>
-                              <button onClick={() => handleAdjustStock(p.id, 1)} className="w-6 h-6 rounded bg-emerald-100 text-emerald-800 font-bold">+</button>
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-xs font-medium">
+                              {p.category}
+                            </span>
+                          </td>
+                          <td className="p-3">
+                            <div className="flex items-center gap-1.5">
+                              <button onClick={() => handleAdjustStock(p.id, -1)} className="w-6 h-6 rounded bg-slate-200 font-bold text-xs">-</button>
+                              <span className={'font-bold min-w-[2rem] text-center ' + (isLow ? 'text-amber-600' : 'text-slate-900')}>{p.stock}</span>
+                              <button onClick={() => handleAdjustStock(p.id, 1)} className="w-6 h-6 rounded bg-emerald-100 text-emerald-800 font-bold text-xs">+</button>
                             </div>
                           </td>
-                          <td className="p-3 text-xs">
-                            {p.expiryDate || 'N/A'}
-                            {days !== null && days < 60 && (
-                              <span className="ml-1 px-1.5 py-0.5 rounded bg-red-100 text-red-700 font-semibold">{days}d</span>
+                          <td className="p-3 text-slate-600">{formatTZS(p.buyingPrice)}</td>
+                          <td className="p-3 font-semibold text-emerald-700">{formatTZS(p.sellingPrice)}</td>
+                          <td className="p-3">
+                            {p.expiryDate ? (
+                              <span className={'text-xs font-medium ' + (isExpiring ? 'text-red-600 font-bold' : 'text-slate-600')}>
+                                {p.expiryDate}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-slate-400">N/A</span>
                             )}
                           </td>
-                          <td className="p-3 text-right">
-                            <button onClick={() => handleDeleteProduct(p.id, p.name)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg">
+                          <td className="p-3 text-right space-x-1 whitespace-nowrap">
+                            <button onClick={() => handleEditProduct(p)} className="px-2.5 py-1 text-xs font-medium text-emerald-700 bg-emerald-50 hover:bg-emerald-100 rounded-lg">
+                              Edit
+                            </button>
+                            <button onClick={() => handleDeleteProduct(p.id, p.name)} className="p-1.5 text-red-600 hover:bg-red-50 rounded-lg align-middle">
                               <Trash2 className="w-4 h-4" />
                             </button>
                           </td>
@@ -1024,18 +1183,43 @@ export default function App() {
         {activeTab === 'reports' && (
           <div className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-3">
-                <h2 className="text-xl font-bold text-slate-900">Daily Report</h2>
-                <input
-                  type="date"
-                  value={reportDate}
-                  onChange={(e) => setReportDate(e.target.value)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-300 text-sm bg-white"
-                />
+              <div className="flex flex-wrap items-center gap-3">
+                <h2 className="text-xl font-bold text-slate-900">
+                  {reportMode === 'monthly' ? 'Monthly Report' : 'Daily Report'}
+                </h2>
+                <div className="flex rounded-xl bg-slate-200 p-1 text-xs font-semibold">
+                  <button
+                    onClick={() => setReportMode('daily')}
+                    className={'px-3 py-1 rounded-lg transition ' + (reportMode === 'daily' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600')}
+                  >
+                    Daily
+                  </button>
+                  <button
+                    onClick={() => setReportMode('monthly')}
+                    className={'px-3 py-1 rounded-lg transition ' + (reportMode === 'monthly' ? 'bg-white text-emerald-800 shadow-sm' : 'text-slate-600')}
+                  >
+                    Monthly
+                  </button>
+                </div>
+                {reportMode === 'daily' ? (
+                  <input
+                    type="date"
+                    value={reportDate}
+                    onChange={(e) => setReportDate(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                ) : (
+                  <input
+                    type="month"
+                    value={reportMonth}
+                    onChange={(e) => setReportMonth(e.target.value)}
+                    className="px-3 py-1.5 rounded-xl border border-slate-300 text-sm bg-white"
+                  />
+                )}
               </div>
               <div className="flex gap-2">
                 <button onClick={copyDailySummary} className="px-3.5 py-2 rounded-xl border border-slate-300 bg-white text-sm font-medium flex items-center gap-1.5 hover:bg-slate-50">
-                  <Copy className="w-4 h-4" /> Copy Text
+                  <Copy className="w-4 h-4" /> Copy / Share Report
                 </button>
                 <button onClick={() => window.print()} className="px-3.5 py-2 rounded-xl bg-emerald-700 text-white text-sm font-semibold flex items-center gap-1.5 hover:bg-emerald-800">
                   <Printer className="w-4 h-4" /> Print / PDF
@@ -1044,11 +1228,65 @@ export default function App() {
             </div>
 
             <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
-              <div className="bg-white p-4 rounded-2xl border border-slate-200"><div className="text-xs text-slate-500">Sales Revenue</div><div className="text-lg font-bold mt-1">{formatTZS(dayRevenue)}</div></div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200"><div className="text-xs text-slate-500">Gross Profit</div><div className="text-lg font-bold text-emerald-700 mt-1">{formatTZS(dayProfit)}</div></div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200"><div className="text-xs text-slate-500">Debt Collected</div><div className="text-lg font-bold text-blue-700 mt-1">{formatTZS(dayDebtTotal)}</div></div>
-              <div className="bg-white p-4 rounded-2xl border border-slate-200"><div className="text-xs text-slate-500">Expenses & Purchases</div><div className="text-lg font-bold text-red-600 mt-1">{formatTZS(dayExpenseTotal + dayPurchaseTotal)}</div></div>
-              <div className="bg-emerald-900 text-white p-4 rounded-2xl"><div className="text-xs text-emerald-200">Net Cash</div><div className="text-lg font-bold mt-1">{formatTZS(dayNetCash)}</div></div>
+              <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                <div className="text-xs text-slate-500">Sales Revenue</div>
+                <div className="text-lg font-bold mt-1">{formatTZS(reportMode === 'monthly' ? monthRevenue : dayRevenue)}</div>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                <div className="text-xs text-slate-500">Gross Profit</div>
+                <div className="text-lg font-bold text-emerald-700 mt-1">{formatTZS(reportMode === 'monthly' ? monthProfit : dayProfit)}</div>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                <div className="text-xs text-slate-500">Debt Collected</div>
+                <div className="text-lg font-bold text-blue-700 mt-1">{formatTZS(reportMode === 'monthly' ? monthDebtTotal : dayDebtTotal)}</div>
+              </div>
+              <div className="bg-white p-4 rounded-2xl border border-slate-200">
+                <div className="text-xs text-slate-500">Expenses & Purchases</div>
+                <div className="text-lg font-bold text-red-600 mt-1">{formatTZS(reportMode === 'monthly' ? (monthExpenseTotal + monthPurchaseTotal) : (dayExpenseTotal + dayPurchaseTotal))}</div>
+              </div>
+              <div className="bg-emerald-900 text-white p-4 rounded-2xl">
+                <div className="text-xs text-emerald-200">Net Cash</div>
+                <div className="text-lg font-bold mt-1">{formatTZS(reportMode === 'monthly' ? monthNetCash : dayNetCash)}</div>
+              </div>
+            </div>
+
+            {/* Inventory Analysis & Recommendations Panel */}
+            <div className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="font-bold text-slate-900 flex items-center gap-2">
+                  <AlertTriangle className="w-5 h-5 text-amber-500" />
+                  Inventory Analysis & Recommendations
+                </h3>
+                <div className="flex gap-2 text-xs font-semibold">
+                  <span className="px-2.5 py-1 rounded-full bg-red-100 text-red-700">Out of Stock: {inventoryAnalysis.outOfStock.length}</span>
+                  <span className="px-2.5 py-1 rounded-full bg-amber-100 text-amber-800">Low Stock: {inventoryAnalysis.lowStock.length}</span>
+                  <span className="px-2.5 py-1 rounded-full bg-orange-100 text-orange-800">Expiring Soon: {inventoryAnalysis.expiringSoon.length}</span>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                {inventoryAnalysis.recommendations.map((rec, idx) => (
+                  <div key={idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-sm text-slate-800">
+                    {rec}
+                  </div>
+                ))}
+              </div>
+
+              {inventoryAnalysis.topSellers.length > 0 && (
+                <div>
+                  <h4 className="text-xs font-bold uppercase text-slate-500 mb-2">
+                    Top Selling Items ({reportMode === 'monthly' ? reportMonth : reportDate})
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                    {inventoryAnalysis.topSellers.map(([name, qty]) => (
+                      <div key={name} className="px-3 py-2 rounded-xl bg-emerald-50 border border-emerald-100 flex justify-between text-sm">
+                        <span className="font-medium text-slate-800 truncate">{name}</span>
+                        <span className="font-bold text-emerald-700 ml-2">{qty} sold</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
