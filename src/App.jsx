@@ -18,7 +18,6 @@ import {
   CheckCircle2,
   XCircle,
   Send,
-  FileText,
   Printer,
   Menu,
   X,
@@ -29,15 +28,14 @@ import {
   Smartphone,
   Banknote,
   Sparkles,
-  BarChart3,
   Receipt,
   Wallet,
   Building2,
   Mail,
   MessageSquare,
   Bell,
-  Users,
   ShieldCheck,
+  ShieldAlert,
   Eye,
   EyeOff,
   KeyRound,
@@ -64,6 +62,21 @@ const getSupabaseClient = () => {
   }
   return null;
 };
+
+const mapProductRow = (row) => ({
+  id: row.id,
+  sku: row.sku || '',
+  name: row.name,
+  category: row.category || 'Seeds',
+  packUnit: row.pack_unit || row.selling_unit || 'Piece',
+  sellingUnit: row.selling_unit || row.pack_unit || 'Piece',
+  stock: Number(row.stock ?? 0),
+  minReorder: Number(row.min_reorder ?? 5),
+  buyingPrice: Number(row.buying_price ?? 0),
+  sellingPrice: Number(row.selling_price ?? 0),
+  expiryDate: row.expiry_date || '',
+  supplier: row.supplier || ''
+});
 
 // --- UTILITY FUNCTIONS ---
 const formatNum = (amount, decimals = 2) => {
@@ -131,7 +144,7 @@ const exportToCSV = (filename, rows) => {
   URL.revokeObjectURL(url);
 };
 
-// --- INITIAL REALISTIC TANZANIAN AGROVET SEED DATA ---
+// --- INITIAL TANZANIAN AGROVET SEED DATA ---
 const CATEGORIES = [
   'Seeds',
   'Fertilizers',
@@ -582,7 +595,7 @@ export default function App() {
     }
   }, [products, sales, purchaseOrders, expenses, purchasesLog, debtCollections, users, auditLogs, currentUser]);
 
-  // Listen for Supabase PASSWORD_RECOVERY & cross-user products sync
+  // Listen for Supabase PASSWORD_RECOVERY, shared products fetch, and Realtime sync
   useEffect(() => {
     if (typeof window !== 'undefined' && window.location.search.includes('mode=reset')) {
       setAuthMode('reset');
@@ -617,42 +630,37 @@ export default function App() {
       try {
         const { data, error } = await db.from('products').select('*').order('created_at', { ascending: false });
         if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
-if (!cancelled && !error && Array.isArray(data) && data.length > 0) {
-  setProducts(data.map(mapProductRow));
-}
-
-          );
+          setProducts(data.map(mapProductRow));
         }
       } catch {
         // Keep local cache if offline
       }
     })();
+
     const channel = db
-  .channel('shared-products-sync')
-  .on(
-    'postgres_changes',
-    { event: '*', schema: 'public', table: 'products' },
-    (payload) => {
-      if (payload.eventType === 'INSERT') {
-        const incoming = mapProductRow(payload.new);
-        setProducts((prev) => (prev.some((p) => p.id === incoming.id) ? prev : [incoming, ...prev]));
-      } else if (payload.eventType === 'UPDATE') {
-        const updated = mapProductRow(payload.new);
-        setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-      } else if (payload.eventType === 'DELETE') {
-        setProducts((prev) => prev.filter((p) => p.id !== payload.old.id));
-      }
-    }
-  )
-  .subscribe();
+      .channel('shared-products-sync')
+      ?.on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'products' },
+        (payload) => {
+          if (payload.eventType === 'INSERT') {
+            const incoming = mapProductRow(payload.new);
+            setProducts((prev) => (prev.some((p) => p.id === incoming.id) ? prev : [incoming, ...prev]));
+          } else if (payload.eventType === 'UPDATE') {
+            const updated = mapProductRow(payload.new);
+            setProducts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
+          } else if (payload.eventType === 'DELETE') {
+            setProducts((prev) => prev.filter((p) => p.id !== payload.old?.id));
+          }
+        }
+      )
+      ?.subscribe();
 
-
-return () => {
-  cancelled = true;
-  authSub?.subscription?.unsubscribe?.();
-  db.removeChannel(channel);
-};
-
+    return () => {
+      cancelled = true;
+      authSub?.subscription?.unsubscribe?.();
+      if (channel) db.removeChannel?.(channel);
+    };
   }, []);
 
   useEffect(() => {
@@ -1099,12 +1107,19 @@ return () => {
     showToast(`Deleted "${name}" from inventory`, 'info');
   };
 
-  const handleConfirmRestock = () => {
+  const handleConfirmRestock = async () => {
     if (!restockProduct) return;
     const qty = Number(restockQty) || 0;
-    setProducts((prev) =>
-      prev.map((p) => (p.id === restockProduct.id ? { ...p, stock: Math.max(0, p.stock + qty) } : p))
-    );
+    const nextStock = Math.max(0, restockProduct.stock + qty);
+
+    setProducts((prev) => prev.map((p) => (p.id === restockProduct.id ? { ...p, stock: nextStock } : p)));
+
+    const db = getSupabaseClient();
+    if (db) {
+      const { error } = await db.from('products').update({ stock: nextStock }).eq('id', restockProduct.id);
+      if (error) showToast(`Cloud sync error: ${error.message}`, 'error');
+    }
+
     showToast(`Stock adjusted by ${qty > 0 ? '+' : ''}${qty} for ${restockProduct.name}`);
     setRestockProduct(null);
     setRestockQty(10);
@@ -1151,7 +1166,7 @@ return () => {
     );
   };
 
-  const handleCompleteSale = () => {
+  const handleCompleteSale = async () => {
     if (cart.length === 0) return;
     const discountVal = Number(posDiscount) || 0;
     const grossProfit = cart.reduce((sum, c) => sum + c.qty * (c.unitPrice - c.buyingPrice), 0);
@@ -1175,12 +1190,30 @@ return () => {
       profit: grossProfit - discountVal
     };
 
+    const nextStocks = cart.map((cartItem) => {
+      const target = products.find((p) => p.id === cartItem.productId);
+      return {
+        productId: cartItem.productId,
+        nextStock: Math.max(0, (target?.stock ?? 0) - cartItem.qty)
+      };
+    });
+
     setProducts((prev) =>
       prev.map((p) => {
-        const cartItem = cart.find((c) => c.productId === p.id);
-        return cartItem ? { ...p, stock: Math.max(0, p.stock - cartItem.qty) } : p;
+        const found = nextStocks.find((n) => n.productId === p.id);
+        return found ? { ...p, stock: found.nextStock } : p;
       })
     );
+
+    const db = getSupabaseClient();
+    if (db) {
+      await Promise.all(
+        nextStocks.map(({ productId, nextStock }) =>
+          db.from('products').update({ stock: nextStock }).eq('id', productId)
+        )
+      );
+    }
+
     setSales((prev) => [saleRecord, ...prev]);
     setReceiptModalSale(saleRecord);
     setCart([]);
@@ -1259,13 +1292,13 @@ return () => {
     [
       `mauzo360 style • ${r.type}`,
       `${r.dateLabel} · ${r.businessName}`,
-      `====================================`,
+      '====================================',
       `Total Sales:      TZS ${formatNum(r.totalSales)}`,
       `Net Profit:       TZS ${formatNum(r.netProfit)}`,
       `Cash In Hand:     TZS ${formatNum(r.cashInHand)}`,
       `Total Expenses:   TZS ${formatNum(r.totalExpenses)}`,
-      ``,
-      `RECOMMENDATIONS & ADVICE`,
+      '',
+      'RECOMMENDATIONS & ADVICE',
       r.advice
     ].join('\n');
 
@@ -1302,15 +1335,34 @@ return () => {
     setActiveTab('suppliers');
   };
 
-  const handleReceivePO = (poId) => {
+  const handleReceivePO = async (poId) => {
     const po = purchaseOrders.find((o) => o.id === poId);
     if (!po || po.status === 'Received') return;
+
+    const nextStocks = po.items.map((item) => {
+      const target = products.find((p) => p.id === item.productId);
+      return {
+        productId: item.productId,
+        nextStock: (target?.stock ?? 0) + item.qty
+      };
+    });
+
     setProducts((prev) =>
       prev.map((p) => {
-        const poItem = po.items.find((i) => i.productId === p.id);
-        return poItem ? { ...p, stock: p.stock + poItem.qty } : p;
+        const found = nextStocks.find((n) => n.productId === p.id);
+        return found ? { ...p, stock: found.nextStock } : p;
       })
     );
+
+    const db = getSupabaseClient();
+    if (db) {
+      await Promise.all(
+        nextStocks.map(({ productId, nextStock }) =>
+          db.from('products').update({ stock: nextStock }).eq('id', productId)
+        )
+      );
+    }
+
     setPurchaseOrders((prev) => prev.map((o) => (o.id === poId ? { ...o, status: 'Received' } : o)));
     showToast(`PO ${poId} received! Inventory stock incremented.`);
   };
