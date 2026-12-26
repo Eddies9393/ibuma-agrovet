@@ -38,6 +38,8 @@ import {
   Bell,
   Users,
   ShieldCheck,
+  Eye,
+  EyeOff,
   KeyRound,
   LogOut,
   Lock,
@@ -425,6 +427,7 @@ export default function App() {
 
   // Auth UI state ('login' | 'signup' | 'forgot' | 'reset')
   const [authMode, setAuthMode] = useState('login');
+  const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => {
     try {
       return Boolean(JSON.parse(localStorage.getItem(SAVED_LOGIN_KEY))?.remember);
@@ -470,14 +473,7 @@ export default function App() {
       return INITIAL_SALES;
     }
   });
-  const [suppliers, setSuppliers] = useState(() => {
-    try {
-      const saved = localStorage.getItem('agrovet_suppliers_v1');
-      return saved ? JSON.parse(saved) : INITIAL_SUPPLIERS;
-    } catch {
-      return INITIAL_SUPPLIERS;
-    }
-  });
+  const [suppliers] = useState(INITIAL_SUPPLIERS);
   const [purchaseOrders, setPurchaseOrders] = useState(() => {
     try {
       const saved = localStorage.getItem('agrovet_pos_v1');
@@ -573,7 +569,6 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem('agrovet_products_v1', JSON.stringify(products));
     localStorage.setItem('agrovet_sales_v1', JSON.stringify(sales));
-    localStorage.setItem('agrovet_suppliers_v1', JSON.stringify(suppliers));
     localStorage.setItem('agrovet_pos_v1', JSON.stringify(purchaseOrders));
     localStorage.setItem('ibuma_expenses_v1', JSON.stringify(expenses));
     localStorage.setItem('ibuma_purchases_log_v1', JSON.stringify(purchasesLog));
@@ -585,7 +580,7 @@ export default function App() {
     } else {
       localStorage.removeItem('ibuma_current_user_v1');
     }
-  }, [products, sales, suppliers, purchaseOrders, expenses, purchasesLog, debtCollections, users, auditLogs, currentUser]);
+  }, [products, sales, purchaseOrders, expenses, purchasesLog, debtCollections, users, auditLogs, currentUser]);
 
   // Listen for Supabase PASSWORD_RECOVERY & cross-user products sync
   useEffect(() => {
@@ -604,6 +599,7 @@ export default function App() {
         setLoginError('');
       } else if (event === 'SIGNED_OUT') {
         setCurrentUser(null);
+        setShowPassword(false);
       } else if (session?.user) {
         const u = session.user;
         setCurrentUser((prev) => prev || {
@@ -704,6 +700,7 @@ export default function App() {
         setCurrentUser(loggedUser);
         addAuditLog(`Logged in via Supabase Auth (${loggedUser.role})`, loggedUser.email);
         setLoginPassword('');
+        setShowPassword(false);
         setActiveTab('dashboard');
         return;
       }
@@ -723,6 +720,7 @@ export default function App() {
       setCurrentUser(updatedUser);
       addAuditLog(`Logged into portal (${found.role})`, found.email);
       setLoginPassword('');
+      setShowPassword(false);
       setActiveTab('dashboard');
     } finally {
       setAuthLoading(false);
@@ -766,6 +764,7 @@ export default function App() {
           return;
         }
         setSignupForm({ name: '', email: '', password: '', confirmPassword: '' });
+        setShowPassword(false);
         setAuthMode('login');
         setLoginEmail(cleanEmail);
         setSignupSuccess('Account created! Check your email and click the confirmation link before signing in.');
@@ -788,6 +787,7 @@ export default function App() {
       setCurrentUser(newUser);
       addAuditLog(`Self-registered new account: ${newUser.email} (Cashier)`, newUser.email);
       setSignupForm({ name: '', email: '', password: '', confirmPassword: '' });
+      setShowPassword(false);
       setActiveTab('dashboard');
     } finally {
       setAuthLoading(false);
@@ -849,6 +849,7 @@ export default function App() {
       }
       setNewPassword('');
       setConfirmNewPassword('');
+      setShowPassword(false);
       window.history.replaceState({}, document.title, window.location.pathname);
       setAuthMode('login');
       setSignupSuccess('Password updated! You can now sign in with your new password.');
@@ -869,6 +870,7 @@ export default function App() {
     } finally {
       clearAuthStorageKeys();
       setCurrentUser(null);
+      setShowPassword(false);
       setAuthMode('login');
       setMobileMenuOpen(false);
     }
@@ -1034,19 +1036,22 @@ export default function App() {
     if (editingProduct) {
       setProducts((prev) => prev.map((p) => (p.id === editingProduct.id ? { ...cleanData, id: editingProduct.id } : p)));
       if (db) {
-        await db.from('products').update({
-          sku: cleanData.sku,
-          name: cleanData.name,
-          category: cleanData.category,
-          pack_unit: cleanData.packUnit,
-          selling_unit: cleanData.sellingUnit,
-          stock: cleanData.stock,
-          min_reorder: cleanData.minReorder,
-          buying_price: cleanData.buyingPrice,
-          selling_price: cleanData.sellingPrice,
-          expiry_date: cleanData.expiryDate || null,
-          supplier: cleanData.supplier
-        }).eq('id', editingProduct.id);
+        await db
+          .from('products')
+          .update({
+            sku: cleanData.sku,
+            name: cleanData.name,
+            category: cleanData.category,
+            pack_unit: cleanData.packUnit,
+            selling_unit: cleanData.sellingUnit,
+            stock: cleanData.stock,
+            min_reorder: cleanData.minReorder,
+            buying_price: cleanData.buyingPrice,
+            selling_price: cleanData.sellingPrice,
+            expiry_date: cleanData.expiryDate || null,
+            supplier: cleanData.supplier
+          })
+          .eq('id', editingProduct.id);
       }
       showToast(`Updated "${cleanData.name}"`);
     } else {
@@ -1054,20 +1059,22 @@ export default function App() {
       const newItem = { ...cleanData, id: newId };
       setProducts((prev) => [newItem, ...prev]);
       if (db) {
-        const { error } = await db.from('products').insert([{
-          id: newId,
-          sku: cleanData.sku || newId,
-          name: cleanData.name,
-          category: cleanData.category || 'Seeds',
-          pack_unit: cleanData.packUnit || 'Piece',
-          selling_unit: cleanData.sellingUnit || 'Piece',
-          stock: cleanData.stock,
-          min_reorder: cleanData.minReorder,
-          buying_price: cleanData.buyingPrice,
-          selling_price: cleanData.sellingPrice,
-          expiry_date: cleanData.expiryDate || null,
-          supplier: cleanData.supplier || 'Unassigned'
-        }]);
+        const { error } = await db.from('products').insert([
+          {
+            id: newId,
+            sku: cleanData.sku || newId,
+            name: cleanData.name,
+            category: cleanData.category || 'Seeds',
+            pack_unit: cleanData.packUnit || 'Piece',
+            selling_unit: cleanData.sellingUnit || 'Piece',
+            stock: cleanData.stock,
+            min_reorder: cleanData.minReorder,
+            buying_price: cleanData.buyingPrice,
+            selling_price: cleanData.sellingPrice,
+            expiry_date: cleanData.expiryDate || null,
+            supplier: cleanData.supplier || 'Unassigned'
+          }
+        ]);
         if (error) showToast(`Saved locally; cloud sync note: ${error.message}`, 'info');
       }
       showToast(`Added "${cleanData.name}" to inventory`);
@@ -1324,9 +1331,7 @@ export default function App() {
       );
     }
     if (q.includes('expir') || q.includes('vet') || q.includes('vaccine')) {
-      const exp = metrics.expiredItems;
-      const soon = metrics.expiringSoonItems;
-      return `Expiry Scan:\n• Expired: ${exp.length}\n• Expiring <= 60d: ${soon.length}`;
+      return `Expiry Scan:\n• Expired: ${metrics.expiredItems.length}\n• Expiring <= 60d: ${metrics.expiringSoonItems.length}`;
     }
     if (q.includes('today') || q.includes('sales') || q.includes('profit')) {
       return `Today's Revenue: ${formatTZS(metrics.todayRevenue)} (${metrics.todaySalesCount} sales)\nToday's Profit: ${formatTZS(metrics.todayProfit)}`;
@@ -1412,7 +1417,9 @@ export default function App() {
                     setSignupSuccess('');
                   }}
                   className={`flex-1 py-2 rounded-lg text-xs font-bold transition ${
-                    authMode === 'login' || authMode === 'forgot' ? 'bg-emerald-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+                    authMode === 'login' || authMode === 'forgot'
+                      ? 'bg-emerald-500 text-slate-950 shadow'
+                      : 'text-slate-400 hover:text-white'
                   }`}
                 >
                   Sign In
@@ -1470,21 +1477,31 @@ export default function App() {
                     />
                   </div>
                 </div>
+
                 <div>
                   <label className="text-xs font-semibold text-slate-300 block mb-1.5">Password</label>
                   <div className="relative">
                     <KeyRound className="w-4 h-4 text-slate-500 absolute left-3.5 top-1/2 -translate-y-1/2" />
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       autoComplete="current-password"
                       required
                       value={loginPassword}
                       onChange={(e) => setLoginPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                      className="w-full pl-10 pr-10 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500"
                     />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-400 transition"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
                   </div>
                 </div>
+
                 <div className="flex items-center justify-between text-xs">
                   <label className="flex items-center gap-2 text-slate-300 cursor-pointer">
                     <input
@@ -1507,6 +1524,7 @@ export default function App() {
                     Forgot password?
                   </button>
                 </div>
+
                 <button
                   type="submit"
                   disabled={authLoading}
@@ -1545,20 +1563,30 @@ export default function App() {
                 <div className="grid grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-semibold text-slate-300 block mb-1">Password</label>
-                    <input
-                      type="password"
-                      autoComplete="new-password"
-                      required
-                      value={signupForm.password}
-                      onChange={(e) => setSignupForm({ ...signupForm, password: e.target.value })}
-                      placeholder="Min 6 chars"
-                      className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
-                    />
+                    <div className="relative">
+                      <input
+                        type={showPassword ? 'text' : 'password'}
+                        autoComplete="new-password"
+                        required
+                        value={signupForm.password}
+                        onChange={(e) => setSignupForm({ ...signupForm, password: e.target.value })}
+                        placeholder="Min 6 chars"
+                        className="w-full pl-3.5 pr-9 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((prev) => !prev)}
+                        aria-label={showPassword ? 'Hide password' : 'Show password'}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-400"
+                      >
+                        {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                      </button>
+                    </div>
                   </div>
                   <div>
                     <label className="text-xs font-semibold text-slate-300 block mb-1">Confirm</label>
                     <input
-                      type="password"
+                      type={showPassword ? 'text' : 'password'}
                       autoComplete="new-password"
                       required
                       value={signupForm.confirmPassword}
@@ -1613,20 +1641,30 @@ export default function App() {
               <form onSubmit={handleUpdatePassword} className="space-y-4">
                 <div>
                   <label className="text-xs font-semibold text-slate-300 block mb-1.5">New Password</label>
-                  <input
-                    type="password"
-                    autoComplete="new-password"
-                    required
-                    value={newPassword}
-                    onChange={(e) => setNewPassword(e.target.value)}
-                    placeholder="Min 6 characters"
-                    className="w-full px-3.5 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      required
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="Min 6 characters"
+                      className="w-full pl-3.5 pr-10 py-2.5 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-label={showPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-emerald-400"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
                 </div>
                 <div>
                   <label className="text-xs font-semibold text-slate-300 block mb-1.5">Confirm New Password</label>
                   <input
-                    type="password"
+                    type={showPassword ? 'text' : 'password'}
                     autoComplete="new-password"
                     required
                     value={confirmNewPassword}
