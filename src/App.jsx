@@ -174,12 +174,12 @@ export default function App() {
     const syncCloudData = async () => {
       try {
         const [prodRes, salesRes, expRes, purRes, debtRes, usersRes] = await Promise.all([
-          supabase.from('products').select('*'),
-          supabase.from('sales').select('*').order('created_at', { ascending: false }),
-          supabase.from('expenses').select('*').order('created_at', { ascending: false }),
-          supabase.from('purchases_log').select('*').order('created_at', { ascending: false }),
-          supabase.from('debt_collections').select('*').order('created_at', { ascending: false }),
-          supabase.from('app_users').select('*')
+          (supabase || window.__SUPABASE_CLIENT__).from('products').select('*'),
+          (supabase || window.__SUPABASE_CLIENT__).from('sales').select('*').order('created_at', { ascending: false }),
+          (supabase || window.__SUPABASE_CLIENT__).from('expenses').select('*').order('created_at', { ascending: false }),
+          (supabase || window.__SUPABASE_CLIENT__).from('purchases_log').select('*').order('created_at', { ascending: false }),
+          (supabase || window.__SUPABASE_CLIENT__).from('debt_collections').select('*').order('created_at', { ascending: false }),
+          (supabase || window.__SUPABASE_CLIENT__).from('app_users').select('*')
         ]);
 
         if (cancelled) return;
@@ -384,7 +384,7 @@ export default function App() {
     if (otpStep.mode === 'signup') {
       setUsers((prev) => [...prev, targetUser]);
       if (supabase) {
-        supabase.from('app_users').upsert([{
+        (supabase || window.__SUPABASE_CLIENT__).from('app_users').upsert([{
           id: targetUser.id,
           name: targetUser.name,
           email: targetUser.email,
@@ -441,7 +441,7 @@ export default function App() {
     };
     setUsers((prev) => [...prev, created]);
     if (supabase) {
-      supabase.from('app_users').upsert([{
+      (supabase || window.__SUPABASE_CLIENT__).from('app_users').upsert([{
         id: created.id,
         name: created.name,
         email: created.email,
@@ -463,7 +463,7 @@ export default function App() {
         if (u.id !== id) return u;
         const nextStatus = u.status === 'Active' ? 'Suspended' : 'Active';
         if (supabase) {
-          supabase.from('app_users').update({ status: nextStatus }).eq('id', u.id).then(({ error }) => {
+          (supabase || window.__SUPABASE_CLIENT__).from('app_users').update({ status: nextStatus }).eq('id', u.id).then(({ error }) => {
             if (error) console.error('User status sync error:', error);
           });
         }
@@ -480,7 +480,7 @@ export default function App() {
     }
     setUsers((prev) => prev.filter((u) => u.id !== id));
     if (supabase) {
-      supabase.from('app_users').delete().eq('id', id).then(({ error }) => {
+      (supabase || window.__SUPABASE_CLIENT__).from('app_users').delete().eq('id', id).then(({ error }) => {
         if (error) console.error('User delete sync error:', error);
       });
     }
@@ -556,7 +556,7 @@ export default function App() {
     setProducts(updatedProducts);
 
     if (supabase) {
-      supabase.from('sales').insert([{
+      (supabase || window.__SUPABASE_CLIENT__).from('sales').insert([{
         id: saleRecord.id,
         date: saleRecord.date,
         timestamp: saleRecord.timestamp,
@@ -574,7 +574,7 @@ export default function App() {
       cart.forEach((sold) => {
         const prod = updatedProducts.find((p) => p.id === sold.id);
         if (prod) {
-          supabase.from('products').update({
+          (supabase || window.__SUPABASE_CLIENT__).from('products').update({
             stock: prod.stock,
             updated_at: new Date().toISOString()
           }).eq('id', prod.id).then(({ error }) => {
@@ -612,7 +612,7 @@ export default function App() {
         prev.map((p) => (p.id === editingProductId ? { ...p, ...updated, sku: updated.sku || p.sku } : p))
       );
       if (supabase) {
-        supabase.from('products').update({
+        (supabase || window.__SUPABASE_CLIENT__).from('products').update({
           sku: updated.sku,
           name: updated.name,
           category: updated.category,
@@ -648,7 +648,7 @@ export default function App() {
       };
       setProducts((prev) => [created, ...prev]);
       if (supabase) {
-        supabase.from('products').upsert([{
+        (supabase || window.__SUPABASE_CLIENT__).from('products').upsert([{
           id: created.id,
           sku: created.sku,
           name: created.name,
@@ -700,7 +700,7 @@ export default function App() {
         if (p.id !== id) return p;
         const nextStock = Math.max(0, p.stock + delta);
         if (supabase) {
-          supabase.from('products').update({
+          (supabase || window.__SUPABASE_CLIENT__).from('products').update({
             stock: nextStock,
             updated_at: new Date().toISOString()
           }).eq('id', p.id).then(({ error }) => {
@@ -715,7 +715,7 @@ export default function App() {
   const handleDeleteProduct = (id, name) => {
     setProducts((prev) => prev.filter((p) => p.id !== id));
     if (supabase) {
-      supabase.from('products').delete().eq('id', id).then(({ error }) => {
+      (supabase || window.__SUPABASE_CLIENT__).from('products').delete().eq('id', id).then(({ error }) => {
         if (error) console.error('Product delete sync error:', error);
       });
     }
@@ -736,7 +736,7 @@ export default function App() {
     };
     setExpenses((prev) => [rec, ...prev]);
     if (supabase) {
-      supabase.from('expenses').insert([rec]).then(({ error }) => {
+      (supabase || window.__SUPABASE_CLIENT__).from('expenses').insert([rec]).then(({ error }) => {
         if (error) console.error('Expense sync error:', error);
       });
     }
@@ -758,7 +758,7 @@ export default function App() {
     };
     setPurchases((prev) => [rec, ...prev]);
     if (supabase) {
-      supabase.from('purchases_log').insert([rec]).then(({ error }) => {
+      (supabase || window.__SUPABASE_CLIENT__).from('purchases_log').insert([rec]).then(({ error }) => {
         if (error) console.error('Purchase sync error:', error);
       });
     }
@@ -778,7 +778,7 @@ export default function App() {
     };
     setDebtCollections((prev) => [rec, ...prev]);
     if (supabase) {
-      supabase.from('debt_collections').insert([rec]).then(({ error }) => {
+      (supabase || window.__SUPABASE_CLIENT__).from('debt_collections').insert([rec]).then(({ error }) => {
         if (error) console.error('Debt sync error:', error);
       });
     }
