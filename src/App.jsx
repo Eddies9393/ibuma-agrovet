@@ -108,6 +108,16 @@ export default function App() {
       return fallback;
     }
   };
+  const [cloudConnected, setCloudConnected] = useState(false);
+
+  useEffect(() => {
+    const syncStatus = () => {
+      setCloudConnected(Boolean(supabase || window.__SUPABASE_CLIENT__));
+    };
+    syncStatus();
+    const timer = setTimeout(syncStatus, 500);
+    return () => clearTimeout(timer);
+  }, [supabase]);
 
   const [users, setUsers] = useState(() => loadState('ibuma_users', INITIAL_USERS));
   const [currentUser, setCurrentUser] = useState(() => loadState('ibuma_current_user', null));
@@ -1106,6 +1116,7 @@ export default function App() {
           <p className="text-xs text-emerald-400 mt-0.5">{currentUser.name} • {currentUser.role}</p>
           <p className="text-[11px] text-emerald-300/80 mt-1">
             {(supabase || window.__SUPABASE_CLIENT__) ? 'Cloud Sync: Connected' : 'Cloud Sync: Local Mode'}
+
 
           </p>
         </div>
