@@ -104,7 +104,7 @@ const exportToCSV = (filename, rows) => {
       headers
         .map((h) => {
           const val = row[h] === null || row[h] === undefined ? '' : String(row[h]);
-          return '"'+ val.replace(/"/g, '""')}"`;
+          return JSON.stringify(val);
         })
         .join(',')
     )
