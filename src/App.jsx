@@ -603,7 +603,8 @@ export default function App() {
   const addAuditLog = (action, actorEmail) => {
     const nowStr = new Date().toLocaleString([], { year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' });
     setAuditLogs((prev) => [
-      { id: `AUD-${Math.floor(100 + Math.random() * 900)}`, time: nowStr, user: actorEmail || currentUser?.email || 'system', action },
+       { id: 'AUD-' + Math.floor(100 + Math.random() * 900), time: nowStr, user: actorEmail || currentUser?.email || 'system', action },
+
       ...prev.slice(0, 49)
     ]);
   };
